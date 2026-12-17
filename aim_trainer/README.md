@@ -1,5 +1,7 @@
 # Neon Sentinel: AI Aim Assist Trainer
 
+![Neon Sentinel](docs/screenshot.png)
+
 A standalone aim-practice range with a computer-vision aim assist you can tune
 and switch on or off. It is an original game with its own art, enemies and
 arena. Everything runs inside its own window.
