@@ -16,7 +16,7 @@ goes wrong is sent back to the model to be fixed.
 
 | # | Feature | Where |
 |---|---------|-------|
-| 1 | Runs open models on your computer with [Ollama](https://ollama.com), or online through [OpenRouter](https://openrouter.ai)'s free models, LM Studio, llama.cpp and other OpenAI-compatible servers | `engines.js` |
+| 1 | Runs open models on your computer with [Ollama](https://ollama.com), LM Studio or llama.cpp, or online with the free models of [OpenRouter](https://openrouter.ai) | `engines.js` |
 | 2 | Works out sums, counts and dates with JavaScript in a sandbox, and shows the code | `runner.js` |
 | 3 | Opens every web page the model writes, presses its buttons and keys, and has errors, endless loops and blank screens repaired | `pages.js`, `assistant.js` |
 | 4 | Says under each answer what was checked. Yellow always means "checked" | `check.js` |
@@ -58,9 +58,9 @@ question ──► model ──► writes code? ──► sandbox runs it ──
 ```
 
 * **Code** runs in a worker inside a sandboxed frame, without network, for up to
-  five seconds. "Worked out with code" appears only if the code computed
-  something and its result is in the answer. Code that merely prints an answer
-  does not count.
+  five seconds. "Worked out with code" appears only if the code really computed
+  something. Code that merely prints an answer does not count, and an answer that
+  gives a different number than the code is marked in red.
 * **Pages** run in two nested sandboxed frames. They cannot reach the app, your
   chats or your settings, and can load only a short list of well-known libraries,
   fonts and picture sites. Every loop gets a guard, so an endless one is stopped
@@ -74,9 +74,9 @@ question ──► model ──► writes code? ──► sandbox runs it ──
   does everything you asked for. Facts are never checked.
 * Fixing a page takes as long as writing it again, which can be minutes on a
   computer without a graphics card.
-* In Safari, a game needs one click or key press before it receives the keyboard.
-* Pages cannot use the network, the camera or other files. Save the page and open
-  it on its own for that.
+* In Safari, the first key press in a game may get lost.
+* Inside the app, a page cannot fetch data such as the weather, or use the camera
+  or other files. Save it and open it on its own for that.
 * PDF files cannot be read. Copy the text and paste it.
 
 ## Tests

@@ -27,7 +27,7 @@ function describePage({ state, problems, fixed, tried, outside, unsure, tooBig, 
   if (state === 'testing' || state === 'fixing') return null;
   if (state === 'untested') return { kind: 'none', text: 'Page not tested, because it was stopped first', more: [], problems: [] };
   const did = tried ? describeTried(tried) : '';
-  const opened = `The page was opened${did ? ` and used: ${did}` : ''}.`;
+  const opened = `The page was opened${did ? ` and tried out: ${did}` : ''}.`;
   const blocked = outside.length ? `Pages here cannot reach ${listOf(outside)}, so that part was not tested.` : '';
 
   if (state === 'failed') {

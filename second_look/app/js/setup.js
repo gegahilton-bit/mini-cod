@@ -194,6 +194,7 @@ export class Setup {
     this.#problem = null;
     if (document.activeElement !== document.body) document.activeElement?.blur();
     this.#drawLocal();
+    const { address } = this; // It may be a different one by the time the download is finished.
     let shown = 0;
     try {
       for await (const { status, done, total } of this.#ollama().pull(name, controller.signal)) {
@@ -205,7 +206,7 @@ export class Setup {
         if (this.amount.textContent !== text) this.amount.textContent = text;
       }
       this.#pull = null;
-      await this.#use(name.includes(':') ? name : `${name}:latest`);
+      await this.#use(name.includes(':') ? name : `${name}:latest`, { address, downloaded: true });
     } catch (error) {
       this.#pull = null;
       this.#problem = controller.signal.aborted ? { message: 'The download was stopped. Starting it again carries on from where it was.' } : error;
@@ -215,11 +216,12 @@ export class Setup {
     }
   }
 
-  async #use(id) {
+  async #use(id, { address = this.address, downloaded = false } = {}) {
     try {
-      const engine = this.#ollama();
+      const connection = { kind: 'ollama', url: address };
+      const engine = createEngine(connection);
       const models = await engine.models(AbortSignal.timeout(15000));
-      this.onDone({ kind: 'ollama', url: this.address }, id, engine, models);
+      if (this.isOpen || downloaded) this.onDone(connection, id, engine, models);
     } catch (error) {
       this.#problem = error instanceof EngineError ? error : { message: 'Ollama stopped answering.' };
       this.#drawLocal();
@@ -265,7 +267,7 @@ export class Setup {
   #form(fields, read) {
     const problem = h('div.error', { role: 'alert', hidden: true });
     const button = h('button.button.primary', { type: 'submit' }, 'Connect');
-    return h('form.fields', {
+    const form = h('form.fields', {
       onsubmit: async (event) => {
         event.preventDefault();
         problem.hidden = true;
@@ -278,7 +280,8 @@ export class Setup {
           await engine.checkKey(signal);
           const models = await engine.models(signal);
           if (!models.length) throw new EngineError('failed', 'The server answered, but it has no model to use.');
-          this.onDone(connection, null, engine, models);
+          // Someone who has gone back to the chat or chosen another place meanwhile no longer wants this one.
+          if (this.isOpen && form.isConnected) this.onDone(connection, null, engine, models);
         } catch (error) {
           problem.replaceChildren(...explain(error instanceof EngineError ? error : { message: 'The server took too long to answer. Try again.' }).filter(Boolean));
           problem.hidden = false;
@@ -287,6 +290,7 @@ export class Setup {
         button.textContent = 'Connect';
       },
     }, fields, problem, button);
+    return form;
   }
 }
 

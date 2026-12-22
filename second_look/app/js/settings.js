@@ -36,6 +36,11 @@ export function saveSettings(settings) {
   }
 }
 
+/** Calls `changed()` after another tab has saved different settings. */
+export function watchSettings(changed) {
+  addEventListener('storage', ({ key }) => { if (key === KEY) changed(); });
+}
+
 /** How much the model takes in at once, in tokens. */
 export function contextSize({ context }, { kind }, model, memoryGB) {
   let size = context;

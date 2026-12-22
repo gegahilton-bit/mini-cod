@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decode } from '../app/js/attachments.js';
+import { decode, readAttachment } from '../app/js/attachments.js';
 import { askForFix, describeCheck, listOf } from '../app/js/check.js';
 import { contextSize, loadSettings, saveSettings } from '../app/js/settings.js';
 import { suggestModel } from '../app/js/setup.js';
@@ -57,6 +57,26 @@ test('attached files are read in the usual encodings, and other files are turned
   assert.equal(decode(new Uint8Array([0x5a, 0x6f, 0xeb])), 'Zoë', 'old Windows text');
   assert.equal(decode(new Uint8Array([0x50, 0x4b, 3, 4, 0, 0, 0xff])), null, 'a zip file');
   assert.equal(decode(new Uint8Array(200).map((_, index) => (index % 25) + 1 + (index % 2) * 128)), null, 'noise');
+  assert.equal(decode(new Uint8Array([0xff, 0xfb, 0x90, 0x64, 0, 0, 0x41])), null, 'an MP3 file');
+});
+
+test('files that cannot be used are turned down with the right reason', async () => {
+  const file = (name, bytes, type = '') => Object.assign(new Blob([bytes], { type }), { name });
+  const big = (start) => { const bytes = new Uint8Array(3e6).fill(0x61); bytes.set(start); return bytes; };
+  assert.deepEqual(await readAttachment(file('a.txt', 'Tea', 'text/plain')), { file: { name: 'a.txt', text: 'Tea' } });
+  assert.deepEqual(await readAttachment(file('logo.svg', '<svg/>', 'image/svg+xml')), { file: { name: 'logo.svg', text: '<svg/>' } });
+  for (const [name, bytes, type, reason] of [
+    ['bill.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 0, 1]), 'application/pdf', /is a PDF/],
+    ['big.PDF', big([0x25, 0x50, 0x44, 0x46, 0]), '', /is a PDF/],
+    ['letter.docx', new Uint8Array([0x50, 0x4b, 3, 4, 0, 0]), '', /not a text file or a picture/],
+    ['film.mp4', big([0, 0, 0, 0x20]), 'video/mp4', /not a text file or a picture/],
+    ['song.mp3', big([0xff, 0xfb, 0x90, 0, 0]), 'audio/mpeg', /not a text file or a picture/],
+    ['log.txt', big([]), 'text/plain', /too big/],
+    ['utf16.txt', big([0xff, 0xfe, 0x61, 0]), 'text/plain', /too big/],
+    ['nothing.txt', ' \n', 'text/plain', /is empty/],
+    ['photo.heic', new Uint8Array([0, 0, 0, 0x18]), '', /Save it as a JPEG or PNG/],
+    ['scan.tiff', new Uint8Array([0x49, 0x49, 0x2a, 0]), 'image/tiff', /Save it as a JPEG or PNG/],
+  ]) await assert.rejects(readAttachment(file(name, bytes, type)), (error) => reason.test(error.message) && error.message.includes(name), name);
 });
 
 test('the memory size follows the computer, the server and the model', () => {

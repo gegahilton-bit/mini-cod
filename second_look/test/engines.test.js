@@ -49,6 +49,22 @@ test('Ollama: models are described, and search-only models left out', async () =
   ]);
 });
 
+test('another program on the port is not mistaken for a model server', async () => {
+  for (const reply of [undefined, {}, { models: 'many' }, { models: {} }, '[]', 'null', '"hello"', '<!doctype html><h1>My router</h1>']) {
+    server = await fakeServer({ '/api/tags': reply });
+    await assert.rejects(createEngine({ kind: 'ollama', url: server.url }).models(), failsWith('failed', /Something other than Ollama answered/));
+    await server.close();
+  }
+  for (const reply of ['null', '{}', '{"data":null}', '"hello"']) {
+    server = await fakeServer({ '/models': reply });
+    await assert.rejects(createEngine({ kind: 'openai', url: server.url }).models(), failsWith('failed'));
+    await server.close();
+  }
+  server = await fakeServer({ '/api/tags': { models: null }, '/models': { data: [null, {}, { id: 'good' }] } });
+  assert.deepEqual(await createEngine({ kind: 'ollama', url: server.url }).models(), []);
+  assert.deepEqual((await createEngine({ kind: 'openai', url: server.url }).models()).map(({ id }) => id), ['good']);
+});
+
 test('Ollama: thinking, text and a tool call in the last chunk', async () => {
   const stream = jsonLines(
     { message: { role: 'assistant', content: '', thinking: 'Hm' }, done: false },
@@ -117,14 +133,6 @@ test('Ollama: problems are explained', async () => {
   const { url } = server;
   server = undefined;
   await assert.rejects(createEngine({ kind: 'ollama', url }).models(), failsWith('unreachable', /not answering/));
-});
-
-test('Ollama: another program on the port is not mistaken for it', async () => {
-  server = await fakeServer({ '/api/tags': '<html>router login</html>' });
-  await assert.rejects(createEngine({ kind: 'ollama', url: server.url }).models(), failsWith('failed', /other than Ollama/));
-  await server.close();
-  server = await fakeServer({});
-  await assert.rejects(createEngine({ kind: 'ollama', url: server.url }).models(), failsWith('failed', /other than Ollama/));
 });
 
 test('Ollama: downloads add up their parts and must finish', async () => {
@@ -281,7 +289,10 @@ test('OpenRouter: only free models are offered, the automatic one first', async 
 test('addresses are tidied', () => {
   assert.equal(cleanUrl(' localhost:1234/v1/ '), 'http://localhost:1234/v1');
   assert.equal(cleanUrl('192.168.1.5:8080'), 'http://192.168.1.5:8080');
-  assert.equal(cleanUrl('example.com/v1'), 'https://example.com/v1');
+  for (const near of ['my-pc:11434', 'my-pc', 'nas/v1', 'my-pc.local:11434', 'box.lan', 'server.home/v1', 'gpu.internal:8000']) {
+    assert.equal(cleanUrl(near), `http://${near}`);
+  }
+  for (const far of ['example.com/v1', 'local.example.com', 'home.org:8080']) assert.equal(cleanUrl(far), `https://${far}`);
   assert.equal(cleanUrl('http://127.0.0.1:11434/'), 'http://127.0.0.1:11434');
   assert.equal(cleanUrl(''), '');
   assert.equal(cleanUrl('http://'), '');

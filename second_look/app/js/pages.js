@@ -2,7 +2,8 @@
 
 import { nodesOf } from './code-check.js';
 import { pageHook } from './page-hook.js';
-import { count, findFences } from './text.js';
+import { pageTester } from './page-tester.js';
+import { count, findFences, formatDuration } from './text.js';
 
 // ---------------------------------------------------------------- finding pages
 
@@ -115,7 +116,8 @@ export function preparePage(html, { testing = false, limit = 2500, acorn = null,
       return whole;
     }
   });
-  const hook = `<base href="${base}"><script>(${pageHook})(${JSON.stringify({ testing, limit })})</script>`;
+  const setUp = `(${pageHook})(${JSON.stringify({ limit })})`;
+  const hook = `<base href="${base}"><script>${testing ? `(${pageTester})(${setUp})` : setUp}</script>`;
   const at = findStart(guarded);
   const added = hook.split('\n').length - 1;
   const start = countLines(guarded, at);
@@ -133,23 +135,52 @@ function countLines(text, end) {
   return lines;
 }
 
+/** Adds a call to the guard in every loop and in every function that calls itself. */
 export function guardLoops(acorn, code, sourceType, firstLine = 1) {
   const tree = acorn.parse(code, { ecmaVersion: 'latest', sourceType, locations: true });
+  const guard = (node, use = '') => `globalThis.__loopGuard?.(${firstLine + node.loc.start.line - 1}${use && `, '${use}'`})`;
   const edits = [];
+  const insert = (at, text, from = -1) => edits.push({ at, text, from });
+  const wrap = ({ start, end }, before, after) => {
+    insert(start, before);
+    insert(end, after, start);
+  };
   for (const node of nodesOf(tree)) {
-    if (!LOOPS.has(node.type)) continue;
-    const guard = `globalThis.__loopGuard?.(${firstLine + node.loc.start.line - 1});`;
-    if (node.body.type === 'BlockStatement') edits.push([node.body.start + 1, guard]);
-    else edits.push([node.body.start, `{${guard}`], [node.body.end, '}']);
+    if (LOOPS.has(node.type)) {
+      if (node.body.type === 'BlockStatement') insert(node.body.start + 1, `${guard(node)};`);
+      else wrap(node.body, `{${guard(node)};`, '}');
+    }
+    const { type, body } = selfCaller(node, code) ?? {};
+    if (!type) continue;
+    if (body.type !== 'BlockStatement') wrap(body, `(${guard(body, 'function')},`, ')');
+    // A "use strict" only works as long as it comes first.
+    else insert(body.body.find((statement) => !statement.directive)?.start ?? body.end - 1, `${guard(node, 'function')};`);
   }
-  edits.sort((a, b) => a[0] - b[0]);
+  // Where several things end, the inner one has to be closed first.
+  edits.sort((a, b) => a.at - b.at || b.from - a.from);
   let result = '';
-  let at = 0;
-  for (const [position, text] of edits) {
-    result += code.slice(at, position) + text;
-    at = position;
+  let done = 0;
+  for (const { at, text } of edits) {
+    result += code.slice(done, at) + text;
+    done = at;
   }
-  return result + code.slice(at);
+  return result + code.slice(done);
+}
+
+/** The function that `node` gives a name to, if the function seems to call itself by that name. */
+function selfCaller(node, code) {
+  const [key, made] = {
+    FunctionDeclaration: [node.id, node],
+    FunctionExpression: [node.id, node],
+    VariableDeclarator: [node.id, node.init],
+    AssignmentExpression: [node.left?.property ?? node.left, node.right],
+    MethodDefinition: [node.key, node.value],
+    PropertyDefinition: [node.key, node.value],
+    Property: [node.key, node.value],
+  }[node.type] ?? [];
+  if (!key?.name || !/^(Arrow)?Function/.test(made?.type)) return null;
+  const call = new RegExp(`(?<![\\w$])${key.name.replaceAll('$', '\\$')}\\s*\\(`);
+  return call.test(code.slice(made.body.start, made.body.end)) ? made : null;
 }
 
 /** Where the hook goes: ahead of everything the page runs, but after its doctype, which must stay first. */
@@ -190,7 +221,7 @@ export function openPage(parent, prepared, { testing = false, title = 'Page', on
   const receive = (event) => {
     if (event.data?.from !== 'page') return;
     if (event.source === frame.contentWindow) frame.contentWindow.postMessage({ html: prepared.html }, '*');
-    else if (event.source && event.source === frame.contentWindow?.[0] && received++ < 200) onEvent(tidy(event.data));
+    else if (event.source && event.source === frame.contentWindow?.[0] && received++ < 2000) onEvent(tidy(event.data));
   };
   addEventListener('message', receive);
   parent.append(frame);
@@ -253,18 +284,32 @@ export async function testPage(html, { signal, parent = document.body } = {}) {
     return Promise.race([promise, late, stopped]).finally(() => clearTimeout(timer));
   };
   const reply = (type, ms) => within(ms, new Promise((resolve) => waiting.set(type, resolve)));
+  /** Games often load themselves again when they are over. Then the next round is played as well. */
+  const use = async () => {
+    const end = performance.now() + 4500;
+    const from = events.length;
+    let next = null;
+    do {
+      const answer = Promise.race([reply('tried', 12000), reply('loaded', 12000)]);
+      page.send({ do: 'try', again: Boolean(next), time: Math.min(3000, end - performance.now()) });
+      if ((await answer)?.type !== 'tried') break;
+      next = await reply('loaded', 300);
+    } while (next && performance.now() < end);
+    const rounds = events.slice(from).filter(({ type }) => type === 'tried');
+    return Object.fromEntries(['buttons', 'fields', 'keys', 'seconds'].map((key) => [key, rounds.reduce((sum, round) => sum + (Number(round[key]) || 0), 0)]));
+  };
 
   try {
     const loaded = await reply('loaded', 8000);
     await within(700);
     page.send({ do: 'look' });
     const before = await reply('looked', 4000);
-    page.send({ do: 'try' });
-    const tried = await reply('tried', 9000);
+    const starts = events.filter(({ type }) => type === 'loaded').length;
+    const tried = starts > 2 ? null : await use();
     await within(400);
     page.send({ do: 'look' });
     const after = await reply('looked', 4000);
-    return describe(events, prepared, { loaded: Boolean(loaded), before, after, tried, hidden });
+    return describe(events, prepared, { loaded: Boolean(loaded), starts, before, after, tried, hidden });
   } finally {
     signal?.removeEventListener('abort', stop);
     document.removeEventListener('visibilitychange', noteHidden);
@@ -276,14 +321,15 @@ export async function testPage(html, { signal, parent = document.body } = {}) {
 // ---------------------------------------------------------------- explaining what happened
 
 /** Refusals that come from the sandbox or from having no real click, not from a mistake in the page. */
-const NOT_THE_PAGE = /pointer ?lock|fullscreen|full screen|ResizeObserver loop|play\(\)|user (gesture|activation|interact)|not allowed by the user agent|sandbox|insecure|permission|denied|Script error|(getUserMedia|enumerateDevices|serviceWorker|register|digest|subtle|requestAdapter|share)\b/i;
+const NOT_THE_PAGE = /pointer ?lock|AudioContext|fullscreen|full screen|ResizeObserver loop|play\(\)|user (gesture|activation|interact)|not allowed by the user agent|sandbox|insecure|permission|denied|Script error|(getUserMedia|enumerateDevices|serviceWorker|register|digest|subtle|requestAdapter|share)\b/i;
+const OWN_NAME = /^ReferenceError: (Can't find variable: )?(?!webkit|moz)[a-z_$][\w$]*( is not defined|$)|before initialization/;
 const NO_NETWORK = /failed to fetch|networkerror|load failed|network request|Failed to (load|construct)|importing a module|dynamically imported module|error loading dynamically/i;
 
 /**
  * Turns raw events into problems to fix and notes about what could not be tested.
  * Each problem has `text` for people and `hint`, an extra line for the model that repairs it.
  */
-export function describe(events, prepared, { loaded = true, before, after, tried, hidden = false } = {}) {
+export function describe(events, prepared, { loaded = true, starts = 1, before, after, tried, hidden = false } = {}) {
   const problems = [];
   const outside = new Set();
   const add = (problem) => {
@@ -308,14 +354,27 @@ export function describe(events, prepared, { loaded = true, before, after, tried
     }
   }
 
-  for (const { type, line } of events) {
+  for (const { type, line, use } of events) {
     if (type !== 'stuck') continue;
-    add({ kind: 'stuck', text: 'A loop never ends, which would freeze the page', ...at(line), hint: 'Make sure this loop always finishes, or move its work into requestAnimationFrame.' });
+    add(use === 'function'
+      ? { kind: 'stuck', text: 'A function that calls itself takes too long, which would freeze the page', ...at(line), hint: 'Use a loop instead, or keep the results that were worked out before.' }
+      : { kind: 'stuck', text: 'A loop never ends, which would freeze the page', ...at(line), hint: 'Make sure this loop always finishes, or move its work into requestAnimationFrame.' });
+  }
+
+  for (const { type, message, use } of events) {
+    if (type !== 'storm') continue;
+    add(use === 'prompt'
+      ? { kind: 'storm', text: `The question “${message}” opens again and again`, hint: 'Stop asking when prompt() returns null, which means that the person has cancelled.' }
+      : { kind: 'storm', text: `The message “${message}” opens again and again`, hint: 'Nothing else can be used while it does. Check what the code does before the first click or key press, and stop the timer before a message is shown.' });
+  }
+  if (starts > 2) {
+    add({ kind: 'storm', text: 'The page keeps loading itself again', hint: 'Check what the code does before the first click or key press.' });
   }
 
   for (const { type, name, message, line } of events) {
     if (type !== 'error') continue;
-    if (/^(NotAllowedError|SecurityError|AbortError|NotSupportedError)$/.test(name) || NOT_THE_PAGE.test(message)) continue;
+    if (/^(NotAllowedError|SecurityError|AbortError|NotSupportedError)$/.test(name)) continue;
+    if (NOT_THE_PAGE.test(message) && !OWN_NAME.test(message)) continue;
     if (outside.size && NO_NETWORK.test(message)) continue;
     // With a library missing, errors about it say nothing about the page itself.
     if (lostScript && /is not defined|undefined|null|Can't find variable/i.test(message)) continue;
@@ -337,7 +396,7 @@ export function describe(events, prepared, { loaded = true, before, after, tried
     problems: problems.slice(0, 6),
     outside: [...outside],
     unsure: lostScript,
-    tried: tried ? { buttons: tried.buttons, fields: tried.fields, keys: tried.keys } : { buttons: 0, fields: 0, keys: 0 },
+    tried: { buttons: tried?.buttons ?? 0, fields: tried?.fields ?? 0, keys: tried?.keys ?? 0, seconds: tried?.seconds ?? 0 },
   };
 }
 
@@ -367,9 +426,11 @@ function decode(text) {
   }
 }
 
-/** "tried 3 buttons, 1 box and 10 keys" */
-export function describeTried({ buttons, fields, keys }) {
-  const parts = [buttons && count(buttons, 'button'), fields && count(fields, 'box', 'boxes'), keys && count(keys, 'key')].filter(Boolean);
-  if (!parts.length) return '';
-  return `tried ${parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]}`;
+/** "3 buttons, 1 box, 10 keys and 2 min of random play in fast motion" */
+export function describeTried({ buttons, fields, keys, seconds = 0 }) {
+  const parts = [
+    buttons && count(buttons, 'button'), fields && count(fields, 'box', 'boxes'), keys && count(keys, 'key'),
+    seconds >= 5 && `${formatDuration(seconds)} of random play in fast motion`,
+  ].filter(Boolean);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0] ?? '';
 }

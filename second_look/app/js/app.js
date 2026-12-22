@@ -9,7 +9,7 @@ import { EngineError, createEngine } from './engines.js';
 import { PagePanel } from './page-panel.js';
 import { testPage } from './pages.js';
 import { Runner } from './runner.js';
-import { contextSize, loadSettings, saveSettings } from './settings.js';
+import { contextSize, loadSettings, saveSettings, watchSettings } from './settings.js';
 import { SettingsDialog } from './settings-dialog.js';
 import { Setup } from './setup.js';
 import { Sidebar } from './sidebar.js';
@@ -105,6 +105,19 @@ function change(values) {
   dispatchEvent(new Event('themechange'));
 }
 
+// Takes over what was changed in another tab. Otherwise the next change here would undo it.
+// The model and "Think first" stay as they are, so that two tabs can be used to compare models.
+watchSettings(async () => {
+  const before = JSON.stringify(settings.connection);
+  const latest = loadSettings();
+  Object.assign(settings, latest, { think: settings.think, models: { ...latest.models, ...settings.models } });
+  dispatchEvent(new Event('themechange'));
+  if (JSON.stringify(settings.connection) === before) return;
+  const waiting = setup.isOpen && !engine;
+  await connect();
+  if (waiting && engine && setup.isOpen) closeSetup();
+});
+
 // ---------------------------------------------------------------- the connection
 
 let connecting = new AbortController(); // The app starts as if a first try were running.
@@ -127,7 +140,8 @@ async function connect({ first = false } = {}) {
     connected(candidate, found);
   } catch (error) {
     if (connecting !== controller) return;
-    disconnected(error instanceof EngineError ? error : controller.signal.reason, first);
+    const known = [error, controller.signal.reason].find((reason) => reason instanceof EngineError);
+    disconnected(known ?? new EngineError('failed', 'The model server sent something unexpected.'), first);
   } finally {
     clearTimeout(late);
   }

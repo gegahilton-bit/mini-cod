@@ -98,6 +98,80 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
     assert.deepEqual(errors, []);
   });
 
+  test('a mistake that only shows after a minute and a half is found within seconds', async () => {
+    const reply = await ask('A timer that fails late');
+    assert.match(await reply.locator('.tag').innerText(), /Page tested and fixed: 1 problem found, none left/);
+    const { messages } = ollama.log.findLast((entry) => entry.path === '/api/chat').body;
+    assert.match(messages.at(-1).content, /ring is not defined/);
+    assert.deepEqual(errors, []);
+  });
+
+  test('message boxes that never stop are held back, and a fix is offered', async () => {
+    await page.evaluate(() => {
+      const settings = JSON.parse(localStorage.getItem('second-look'));
+      localStorage.setItem('second-look', JSON.stringify({ ...settings, testPages: false }));
+    });
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#model').value === 'fake:4b');
+    let shown = 0;
+    page.on('dialog', (dialog) => { shown++; dialog.accept(); });
+    const reply = await ask('Too many boxes');
+    await reply.getByText('Open page').click();
+    await page.getByText('The message “Game over” opens again and again').waitFor();
+    await page.waitForTimeout(700);
+    assert.equal(shown, 4);
+    assert.ok(await page.getByText('Ask for a fix').isVisible());
+    assert.deepEqual(errors, []);
+  });
+
+  test('thinking about an answer does not count as an endless loop', async () => {
+    let guesses = 0;
+    page.on('dialog', async (dialog) => {
+      await new Promise((resolve) => { setTimeout(resolve, 150); });
+      await dialog.accept(String(++guesses));
+    });
+    const events = await page.evaluate(async () => {
+      const { loadParser, openPage, preparePage } = await import('/js/pages.js');
+      const html = '<!doctype html><script>let n = 0; while (n !== 6) n = Number(prompt("Guess")); while (true);</script>';
+      const prepared = preparePage(html, { limit: 400, acorn: await loadParser(), base: document.baseURI });
+      return new Promise((resolve) => {
+        const events = [];
+        openPage(document.body, prepared, { onEvent: (event) => { events.push(event.type); if (event.type === 'loaded') resolve(events); } });
+      });
+    });
+    assert.equal(guesses, 6);
+    assert.deepEqual(events, ['stuck', 'loaded'], 'only the loop that really never ends is stopped');
+  });
+
+  test('a page can use the names of the browser for things of its own', async () => {
+    const report = await page.evaluate(async () => {
+      const { testPage } = await import('/js/pages.js');
+      return testPage(`<!doctype html><button id="b">Add</button><ul id="list"></ul><script>
+        class Event { constructor(title) { if (!title) throw new Error('An event needs a title'); this.title = title; } }
+        class Element {} class Map {} class MouseEvent {} class KeyboardEvent {} class PointerEvent {}
+        const history = [], innerWidth = 1, console = null, handlers = { add: () => {} };
+        function dispatchEvent() { throw new Error('Not for others'); }
+        addEventListener('message', (event) => { handlers[event.data.type](); });
+        document.getElementById('b').onclick = () => {
+          history.push(new Event('Tea'));
+          document.getElementById('list').textContent = history.length + ' events';
+          postMessage({ type: 'add' }, '*');
+        };
+      <\/script>`);
+    });
+    assert.deepEqual(report.problems, []);
+    assert.equal(report.tried.buttons, 1);
+    assert.ok(report.tried.seconds > 60);
+  });
+
+  test('code can use variables it has not declared', async () => {
+    const result = await page.evaluate(async () => {
+      const { Runner } = await import('/js/runner.js');
+      return new Runner().run('lines = [1, 2]; size = 3; number = 4; lines.length + size + number');
+    });
+    assert.equal(result.output, '9');
+  });
+
   test('a page that cannot be fixed is not called good', async () => {
     const reply = await ask('Make something hopeless');
     assert.match(await reply.innerText(), /nothing is not defined/);
@@ -125,6 +199,22 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
     await page.click('.toast-action');
     await page.waitForSelector('.message');
     assert.equal(await page.locator('.message').count(), 2);
+    assert.deepEqual(errors, []);
+  });
+
+  test('what is changed in one tab is not undone by another', async () => {
+    const other = await page.context().newPage();
+    await other.goto(url);
+    await other.waitForFunction(() => document.querySelector('#model').value === 'fake:4b');
+    const stored = () => other.evaluate(() => JSON.parse(localStorage.getItem('second-look')));
+    await other.click('#open-settings');
+    await other.fill('dialog[open] textarea', 'Answer in rhymes.');
+    await page.selectOption('#model', 'plain:1b');
+    await page.waitForFunction(() => /plain/.test(localStorage.getItem('second-look')));
+    const { instructions, models } = await stored();
+    assert.equal(instructions, 'Answer in rhymes.');
+    assert.deepEqual(Object.values(models), ['plain:1b']);
+    assert.equal(await other.inputValue('#model'), 'fake:4b', 'each tab keeps the model it is using');
     assert.deepEqual(errors, []);
   });
 

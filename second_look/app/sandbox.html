@@ -8,6 +8,7 @@
 </head>
 <body>
 <script type="text/plain" id="worker">
+{ // The braces keep these names from the code that is run, which may use them without declaring them.
   const MOST = 6000;
   const lines = [];
   let size = 0;
@@ -59,6 +60,7 @@
       done(false);
     }
   };
+}
 </script>
 <script>
   const source = URL.createObjectURL(new Blob([document.getElementById('worker').textContent], { type: 'text/javascript' }));

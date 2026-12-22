@@ -1,13 +1,22 @@
 // This function is copied into every page the app opens, ahead of the page's own code.
-// It reports errors to the app, stops endless loops, and, during a test, tries the page out.
-// It must not use anything from outside itself.
+// It reports errors to the app, stops endless loops and message boxes that keep coming back,
+// and stands in for what a sandboxed page cannot have. It must not use anything from outside itself.
+// It returns what page-tester.js builds on.
 
-export function pageHook({ testing, limit }) {
+export function pageHook({ limit }) {
+  // The page may use these names for things of its own, such as a class called Map or Event.
+  // So they are looked up here, before any of its code runs.
+  const {
+    addEventListener, crypto, dispatchEvent, Element, Error, HashChangeEvent, history, JSON, Map, navigator, Number,
+    Object, performance, PopStateEvent, Proxy, Set, String, structuredClone, Uint8Array, URL,
+  } = window;
   const host = window.parent.parent; // The app. The page sits in preview.html, which sits in the app.
   const wait = window.setTimeout.bind(window);
   const clock = performance.now.bind(performance);
   const tell = (type, data) => host.postMessage({ from: 'page', type, ...data }, '*');
   document.currentScript?.remove();
+
+  const tools = { host, tell, wait, clock, now: clock, dialogs: {} };
 
   // ------------------------------------------------ errors
 
@@ -57,26 +66,58 @@ export function pageHook({ testing, limit }) {
 
   // ------------------------------------------------ endless loops
 
-  // Every loop in the page calls this once per round. The timer can only fire when the page
-  // lets go, so `since` is the start of the stretch of work that is going on right now.
+  // Every loop in the page calls this once per round, and so does every function that calls itself.
+  // The timer can only fire when the page lets go, so `since` is the start of the stretch of work
+  // that is going on right now.
   let rounds = 0;
   let since = 0;
   let stuck = null;
-  window.__loopGuard = (line) => {
+  tools.letGo = () => { since = 0; rounds = 0; stuck = null; };
+  const quit = (message) => Object.assign(new Error(message), { endlessLoop: true }); // Not reported as an error.
+  tools.quit = quit;
+  window.__loopGuard = (line, use = 'loop') => {
     if (!stuck) {
       if (rounds++ > 100 && rounds & 255) return;
       const now = clock();
       if (!since) {
         since = now;
-        wait(() => { since = 0; rounds = 0; stuck = null; }, 0);
+        wait(tools.letGo, 0);
       }
       if (now - since <= limit) return;
-      report('stuck', { line });
-      stuck = new Error(`This loop ran for ${limit / 1000} seconds without finishing, so it was stopped.`);
-      stuck.endlessLoop = true;
+      report('stuck', { line, use });
+      tools.onStuck?.();
+      stuck = quit(`This ${use} ran for ${limit / 1000} seconds without finishing, so it was stopped.`);
     }
     throw stuck; // Every loop stops until the page lets go, even if the page catches the error.
   };
+
+  // ------------------------------------------------ message boxes
+
+  // While a message box is open, nothing else can be used. One that comes back at once, over and
+  // over, would lock people out of the page, so after a few times it stays shut until they do something.
+  const MOST = 5;
+  let box = { text: '', times: 0, closed: 0 };
+  const didSomething = () => { box.times = 0; };
+  for (const name of ['alert', 'confirm', 'prompt']) {
+    tools.dialogs[name] = window[name].bind(window);
+    window[name] = (text = '', ...rest) => {
+      const message = String(text);
+      const opened = clock();
+      if (message !== box.text || tools.now() - box.closed > 500) box = { text: message, times: 0, closed: 0 };
+      if (++box.times >= MOST) {
+        box.closed = tools.now();
+        if (box.times === MOST) report('storm', { message: message.slice(0, 200), use: name });
+        if (name === 'prompt') throw quit('Cancelled.'); // The page would go on asking until it gets an answer.
+        return name === 'alert' ? undefined : false;
+      }
+      const answer = tools.dialogs[name](text, ...rest);
+      box.closed = tools.now();
+      if (name === 'prompt' && answer !== null) didSomething();
+      if (since) since += clock() - opened; // Thinking about an answer is not time spent in a loop.
+      return answer;
+    };
+  }
+  for (const type of ['keydown', 'pointerdown']) addEventListener(type, didSomething, true);
 
   // ------------------------------------------------ things a sandboxed page cannot have
 
@@ -209,146 +250,5 @@ export function pageHook({ testing, limit }) {
   history.forward = () => go(1);
 
   addEventListener('load', () => tell('loaded'));
-  if (!testing) return;
-
-  // ------------------------------------------------ only during a test
-
-  window.alert = () => {};
-  window.confirm = () => true;
-  window.prompt = (question, value) => value ?? 'test';
-  window.print = () => {};
-
-  const contexts = new WeakMap();
-  const getContext = HTMLCanvasElement.prototype.getContext;
-  HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
-    const context = getContext.call(this, type, ...rest);
-    // A browser without 3D graphics gives nothing back, which is no fault of the page.
-    if (context || type !== '2d') contexts.set(this, type === '2d' ? context : 'other');
-    return context;
-  };
-  const toOffscreen = HTMLCanvasElement.prototype.transferControlToOffscreen;
-  if (toOffscreen) {
-    HTMLCanvasElement.prototype.transferControlToOffscreen = function () {
-      contexts.set(this, 'other');
-      return toOffscreen.call(this);
-    };
-  }
-  let moving = false;
-  const nextFrame = window.requestAnimationFrame.bind(window);
-  window.requestAnimationFrame = (callback) => { moving = true; return nextFrame(callback); };
-  const repeat = window.setInterval.bind(window);
-  window.setInterval = (callback, delay, ...args) => {
-    if (delay < 500) moving = true;
-    return repeat(callback, delay, ...args);
-  };
-
-  const shown = (element) => {
-    const box = element.getBoundingClientRect();
-    if (box.width < 2 || box.height < 2) return false;
-    if (element.checkVisibility) {
-      return element.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true });
-    }
-    return getComputedStyle(element).visibility !== 'hidden';
-  };
-  const MEDIA = 'canvas, svg, img, video, iframe, object, input, button, select, textarea, meter, progress, hr';
-  const hasSomething = (element) => {
-    if (element.matches(MEDIA)) return true;
-    if ([...element.childNodes].some((node) => node.nodeType === 3 && node.data.trim())) return true;
-    const style = getComputedStyle(element);
-    return style.backgroundImage !== 'none'
-      || !/^(transparent|rgba\(.*, 0\))$/.test(style.backgroundColor)
-      || (parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== 'none')
-      || style.boxShadow !== 'none';
-  };
-  const isEmptyCanvas = (canvas) => {
-    const context = contexts.get(canvas);
-    if (context === 'other' || !canvas.width || !canvas.height) return false;
-    if (!context) return true;
-    try {
-      const { data } = context.getImageData(0, 0, Math.min(canvas.width, 2000), Math.min(canvas.height, 2000));
-      const pixels = new Uint32Array(data.buffer);
-      return pixels.every((pixel) => pixel === pixels[0]);
-    } catch {
-      return false; // Pictures from other sites make a canvas unreadable, so it is not empty.
-    }
-  };
-  const look = () => {
-    const all = document.body ? [...document.body.querySelectorAll('*')].slice(0, 4000) : [];
-    const bodyText = [...(document.body?.childNodes ?? [])].some((node) => node.nodeType === 3 && node.data.trim());
-    const canvases = all.filter((element) => element.tagName === 'CANVAS' && shown(element));
-    return {
-      blank: !bodyText && !all.some((element) => shown(element) && hasSomething(element)),
-      emptyCanvas: moving && canvases.length > 0 && canvases.every(isEmptyCanvas),
-    };
-  };
-
-  const pause = (ms) => new Promise((resolve) => wait(resolve, ms));
-  const change = (element) => {
-    element.dispatchEvent(new Event('input', { bubbles: true }));
-    element.dispatchEvent(new Event('change', { bubbles: true }));
-  };
-  const SAMPLES = { number: '5', range: '5', email: 'test@example.com', url: 'https://example.com', tel: '5550100', date: '2024-05-17', time: '10:30', month: '2024-05', color: '#3366cc' };
-  const fill = (element) => {
-    if (element.tagName === 'SELECT') {
-      if (element.options.length < 2) return false;
-      element.selectedIndex = element.selectedIndex === 1 ? 0 : 1;
-    } else if (/^(checkbox|radio|button|submit|reset|file|hidden|image)$/.test(element.type)) {
-      return false;
-    } else if (!element.value) {
-      element.value = SAMPLES[element.type] ?? 'test';
-    }
-    change(element);
-    return true;
-  };
-  const press = (key, code, number) => {
-    const target = document.activeElement ?? document.body ?? document;
-    for (const type of ['keydown', 'keyup']) {
-      const event = new KeyboardEvent(type, { key, code, bubbles: true, cancelable: true });
-      for (const old of ['keyCode', 'which']) Object.defineProperty(event, old, { value: number });
-      target.dispatchEvent(event);
-    }
-  };
-  const KEYS = [['Enter', 'Enter', 13], [' ', 'Space', 32], ['ArrowUp', 'ArrowUp', 38], ['ArrowRight', 'ArrowRight', 39], ['ArrowDown', 'ArrowDown', 40], ['ArrowLeft', 'ArrowLeft', 37], ['w', 'KeyW', 87], ['a', 'KeyA', 65], ['s', 'KeyS', 83], ['d', 'KeyD', 68]];
-  const drag = (canvas) => {
-    const box = canvas.getBoundingClientRect();
-    const at = (part) => ({ bubbles: true, cancelable: true, view: window, button: 0, clientX: box.left + box.width * part, clientY: box.top + box.height * part });
-    const steps = [['down', 0.35, 1], ['move', 0.45, 1], ['move', 0.55, 1], ['up', 0.55, 0]];
-    for (const [step, part, buttons] of steps) {
-      canvas.dispatchEvent(new PointerEvent(`pointer${step}`, { ...at(part), buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
-      canvas.dispatchEvent(new MouseEvent(`mouse${step}`, { ...at(part), buttons }));
-    }
-    canvas.dispatchEvent(new MouseEvent('click', at(0.55)));
-  };
-
-  const tryOut = async () => {
-    const tried = { buttons: 0, fields: 0, keys: 0 };
-    for (const element of [...document.querySelectorAll('input, textarea, select')].filter(shown).slice(0, 10)) {
-      if (!element.disabled && fill(element)) tried.fields++;
-    }
-    await pause(30);
-    // One click can reveal the next button, so look again after each.
-    const clicked = new Set();
-    while (tried.buttons < 12) {
-      const next = [...document.querySelectorAll('button, input[type=button], input[type=submit], input[type=checkbox], input[type=radio], [role=button], [onclick], summary, a[href="#"]')]
-        .find((element) => !clicked.has(element) && !element.disabled && shown(element));
-      if (!next) break;
-      clicked.add(next);
-      next.click();
-      tried.buttons++;
-      await pause(40);
-    }
-    for (const canvas of [...document.querySelectorAll('canvas')].filter(shown).slice(0, 2)) drag(canvas);
-    for (const key of KEYS) {
-      press(...key);
-      tried.keys++;
-      await pause(25);
-    }
-    return tried;
-  };
-
-  addEventListener('message', async (event) => {
-    if (event.source !== host) return;
-    if (event.data?.do === 'look') tell('looked', look());
-    if (event.data?.do === 'try') tell('tried', await tryOut());
-  });
+  return tools;
 }

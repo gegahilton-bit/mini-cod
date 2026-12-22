@@ -21,7 +21,7 @@ export class SettingsDialog {
       onChange();
     };
 
-    const instructions = h('textarea', { rows: 3, maxlength: 4000, placeholder: 'For example: Use simple words. I use metric units.', onchange: () => set('instructions', instructions.value) });
+    const instructions = h('textarea', { rows: 3, maxlength: 4000, placeholder: 'For example: Use simple words. I use metric units.', oninput: () => set('instructions', instructions.value) });
     instructions.value = settings.instructions;
 
     const memory = h('select', { onchange: () => set('context', Number(memory.value)) },

@@ -26,6 +26,8 @@ export const PAGES = {
   broken: page("let n = 0;\nmore.onclick = () => { count(); };", 'Broken'),
   fixed: page("let n = 0;\nmore.onclick = () => { more.textContent = ++n; };", 'Fixed'),
   hopeless: page('nothing.here();', 'Hopeless'),
+  late: page('let left = 90;\nconst clock = setInterval(() => {\n  more.textContent = --left;\n  if (left > 0) return;\n  clearInterval(clock);\n  ring();\n}, 1000);', 'Timer'),
+  boxes: page("setInterval(() => { alert('Game over'); }, 50);", 'Boxes'),
 };
 
 const MARKDOWN = `# Everything at once
@@ -71,7 +73,7 @@ function reply({ messages, tools }) {
   if (system.startsWith('You fix web pages')) return [asked.includes('Hopeless') ? fence(PAGES.hopeless) : fence(PAGES.fixed)];
   if (last.role === 'tool') return [/\bdiffer\b/i.test(asked) ? 'The result is 45.' : `The result is ${last.content}.`];
   if (asked === 'Please write your answer now.') return ['']; // Asked for when the first answer was empty.
-  const word = /\b(sum|guess|differ|markdown|page|broken|hopeless|slow|think|fail|lost|cut|again|memory|empty|echo|picture)\b/i.exec(asked)?.[1].toLowerCase();
+  const word = /\b(sum|guess|differ|markdown|page|broken|hopeless|late|boxes|slow|think|fail|lost|cut|again|memory|empty|echo|picture)\b/i.exec(asked)?.[1].toLowerCase();
   switch (word) {
     case 'sum': return tools ? runs('const a = 86.4 * 1.12 / 3;\nconsole.log(a.toFixed(2))') : ['About 32.'];
     case 'guess': return runs('console.log("Canberra");');
@@ -80,6 +82,8 @@ function reply({ messages, tools }) {
     case 'page': return [`Here is the page:\n\n${fence(PAGES.good)}\n\nPress the button to count.`];
     case 'broken': return [`Here you go.\n\n${fence(PAGES.broken)}`];
     case 'hopeless': return [fence(PAGES.hopeless)];
+    case 'late': return [fence(PAGES.late)];
+    case 'boxes': return [fence(PAGES.boxes)];
     case 'slow': return Array.from({ length: 400 }, (_, i) => `Word ${i + 1}. `);
     case 'think': return [{ message: { role: 'assistant', content: '', thinking: 'First I look at it from one side. ' } }, { message: { role: 'assistant', content: '', thinking: 'Then from the other.' } }, 'Both sides agree.'];
     case 'fail': return [{ status: 500, error: 'the model runner has crashed' }];
@@ -135,7 +139,10 @@ export async function startFakeOllama({ port = 0, delay = 3, models = ['fake:4b'
     response.setHeader('Content-Type', 'application/x-ndjson');
     let end = 'stop';
     for (const turn of turns) {
-      if (turn.drop) return response.destroy();
+      if (turn.drop) {
+        await pause(150); // Browsers throw away what they have not passed on yet.
+        return response.destroy();
+      }
       if (turn.end) end = turn.end;
       else if (typeof turn !== 'string') line(turn);
       else {

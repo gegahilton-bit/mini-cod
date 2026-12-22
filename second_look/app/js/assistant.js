@@ -17,8 +17,10 @@ export function systemPrompt({ tools, instructions = '', now = new Date() }) {
   return [
     `You are a helpful assistant. Today is ${today}.`,
     'Answer in the language the user writes in. Be clear and direct, and keep simple answers short. Say so when you are not sure of a fact. Never make up sources, links or quotes.',
-    tools && 'You can run JavaScript with run_javascript. Use it for every calculation, count, date or logic puzzle instead of working it out in your head, then give the result in your answer. Do not use it for anything else.',
-    'When asked for a web page, app or game, write one complete HTML file in a single ```html block, with all of its CSS and JavaScript inside. Do not use other files, pictures or libraries: draw with CSS, SVG or canvas. Always write the whole file, even for a small change.',
+    tools
+      ? 'You can run JavaScript with run_javascript. Use it for every calculation, count, date or logic puzzle instead of working it out in your head, then give the result in your answer. Do not use it for anything else.'
+      : 'You cannot run code. Work out calculations, counts, dates and logic puzzles yourself, in small steps, before you give the result.',
+    `${tools ? 'When' : 'Only when'} asked for a web page, app or game, write one complete HTML file in a single \`\`\`html block, with all of its CSS and JavaScript inside. Do not use other files, pictures or libraries: draw with CSS, SVG or canvas. Always write the whole file, even for a small change.`,
     instructions.trim() && `The user also asks:\n${instructions.trim()}`,
   ].filter(Boolean).join('\n\n');
 }
@@ -239,7 +241,7 @@ async function checkPage(reply, { request, test, ...talk }) {
   }
 }
 
-const WEIGHT = { stuck: 6, blank: 6, error: 3, missing: 1 };
+const WEIGHT = { stuck: 6, blank: 6, storm: 6, error: 3, missing: 1 };
 
 /** A script that cannot be read hides every other mistake in it, so it counts for the most. */
 function severity({ problems }) {

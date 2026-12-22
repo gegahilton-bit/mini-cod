@@ -10,7 +10,7 @@ import { readEvents, readJsonLines } from './streams.js';
 import { ThinkSplitter, newId } from './text.js';
 
 export const OLLAMA_URL = 'http://127.0.0.1:11434';
-export const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
+const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
 
 /** A problem worth explaining. `kind` lets the interface offer the right next step. */
 export class EngineError extends Error {
@@ -31,7 +31,8 @@ export function cleanUrl(text) {
   let url = String(text ?? '').trim();
   if (!url) return '';
   if (!/^https?:\/\//i.test(url)) {
-    const local = /^(localhost|\[?::1|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(url);
+    // Names without a dot, such as "localhost" or "my-pc", are always in the same network.
+    const local = /^(\[?::1|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|([^./:]+|[^/:]+\.(local|lan|home|internal))([:/]|$))/i.test(url);
     url = `${local ? 'http' : 'https'}://${url}`;
   }
   try {
@@ -51,8 +52,10 @@ class Ollama {
   }
 
   async models(signal) {
-    const { models } = await this.#json('/api/tags', { signal });
-    const known = await Promise.all((models ?? []).map((model) => this.#describe(model, signal)));
+    const reply = await this.#json('/api/tags', { signal });
+    const list = reply?.models === null ? [] : reply?.models; // Old versions send null when there are none.
+    if (!Array.isArray(list)) throw this.#notOllama();
+    const known = await Promise.all(list.filter((model) => model?.name).map((model) => this.#describe(model, signal)));
     return known.filter(Boolean);
   }
 
@@ -154,7 +157,7 @@ class Ollama {
       return await response.json();
     } catch (error) {
       if (options?.signal?.aborted) throw error;
-      throw new EngineError('failed', `Something other than Ollama answered at ${this.url}.`);
+      throw this.#notOllama();
     }
   }
 
@@ -176,6 +179,10 @@ class Ollama {
     return response;
   }
 
+  #notOllama(detail) {
+    return new EngineError('failed', `Something other than Ollama answered at ${this.url}.`, detail);
+  }
+
   #explainDownload(detail, name) {
     if (/no space left|not enough space/i.test(detail)) {
       return new EngineError('failed', 'The disk is full. Free some space and start the download again, or choose a smaller model.', detail);
@@ -193,7 +200,7 @@ class Ollama {
     if (model?.id && (status === 404 || /not found|file does not exist/i.test(detail))) {
       return new EngineError('no-model', `Ollama has no model called “${model.id}”.`, detail);
     }
-    if (status === 404) return new EngineError('failed', `Something other than Ollama answered at ${this.url}.`, detail);
+    if (status === 404) return this.#notOllama(detail);
     if (status === 403) {
       return new EngineError('unreachable', 'Ollama refused this web page. Open the app at http://localhost, or add this page’s address to the OLLAMA_ORIGINS setting.', detail);
     }
@@ -229,11 +236,11 @@ class OpenAiCompatible {
 
   async models(signal) {
     const reply = await this.#json('/models', { signal });
-    const list = Array.isArray(reply) ? reply : reply.data;
+    const list = Array.isArray(reply) ? reply : reply?.data;
     if (!Array.isArray(list)) throw new EngineError('failed', `The server at ${this.url} did not send a list of models.`);
     if (this.kind === 'openrouter') return freeModels(list);
     return list
-      .filter((model) => model.id && !/embed|rerank|whisper|tts/i.test(model.id))
+      .filter((model) => model?.id && !/embed|rerank|whisper|tts/i.test(model.id))
       .map((model) => ({
         id: model.id,
         name: model.name || model.id,
@@ -385,7 +392,7 @@ class OpenAiCompatible {
 /** Only what costs nothing, with OpenRouter's own "pick any free model" option first. */
 function freeModels(list) {
   const free = list
-    .filter((model) => model.id && Number(model.pricing?.prompt) === 0 && Number(model.pricing?.completion) === 0)
+    .filter((model) => model?.id && Number(model.pricing?.prompt) === 0 && Number(model.pricing?.completion) === 0)
     .filter((model) => !model.architecture?.output_modalities || model.architecture.output_modalities.includes('text'))
     .map((model) => ({
       id: model.id,
