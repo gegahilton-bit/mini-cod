@@ -71,7 +71,7 @@ export function describe(events, prepared, { loaded = true, starts = 1, before, 
       : { kind: 'error', text: `The code in ${name} of “${label}” cannot be read: ${message}`, hint: 'If a text is put into this code, its quotation marks get in the way. Use addEventListener instead.', code: short(String(code)), ...place });
   }
 
-  for (const { type, name, message: full, line } of events) {
+  for (const { type, name, message: full, line, early } of events) {
     if (type !== 'error') continue;
     const message = full.replace("Failed to execute 'dispatchEvent' on 'EventTarget': ", '');
     if (/^(NotAllowedError|SecurityError|AbortError|NotSupportedError)$/.test(name)) continue;
@@ -80,7 +80,7 @@ export function describe(events, prepared, { loaded = true, starts = 1, before, 
     // With a library missing, errors about it say nothing about the page itself.
     if (lostScript && /is not defined|undefined|null|Can't find variable/i.test(message)) continue;
     const unreadable = /^SyntaxError/.test(message) && !/JSON/.test(message) && prepared.unreadable !== false;
-    const hint = unreadable ? 'The browser ignores the whole script because of this.' : explain(message, prepared, at, controls);
+    const hint = unreadable ? 'The browser ignores the whole script because of this.' : explain(message, prepared, at, controls) || whenItHappens(early);
     add({ kind: 'error', text: message, ...at(prepared.sourceLine(line)), hint });
   }
 
@@ -137,6 +137,14 @@ function whyAgain(places, early, { conditionAt }) {
     return `It opens before anything is clicked or pressed${condition ? `, because ${condition}. Work out which part of it is true with the first values, and change that.` : '. Check what the code does when the page opens.'}`;
   }
   return `Nothing else can be used while it does. ${condition ? `It comes back because ${condition}. ` : ''}Stop the timer before the message is shown.`;
+}
+
+/** Models take a mistake at the end of a game for one at its start, unless they are told. */
+function whenItHappens(early) {
+  if (early === undefined) return '';
+  return early
+    ? 'This happens as soon as the page opens.'
+    : 'This does not happen when the page opens, but later, while it is used. Look for what is different by then: a list may be at its end, or something may be gone from the page.';
 }
 
 /** What the model should know about an error, because it would have to search for it in the whole page. */

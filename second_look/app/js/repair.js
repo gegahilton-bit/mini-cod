@@ -7,15 +7,16 @@ import { SHORTCUT, findMistake, swapLines, swapStatements } from './patch.js';
 import { findFences, listOf } from './text.js';
 
 const EXPLAIN = 'First say in one or two sentences which lines of the code cause this, and what they have to say instead.';
+// No code as an example here: small models take it for a part of the page.
 const COPY = `copy the lines as they are now, and write the new ones below them, like this:
 
 OLD:
 \`\`\`
-let n = 1;
+(the lines as they are now)
 \`\`\`
 NEW:
 \`\`\`
-let n = 2;
+(the lines that take their place)
 \`\`\``;
 
 /** The ways to ask for a repair. The later ones take longer, but there is less that can go wrong. */

@@ -20,6 +20,9 @@ export function pageHook({ limit }) {
 
   // ------------------------------------------------ errors
 
+  let touched = false; // Whether anything has been clicked or pressed. What happens before that happens every time.
+  for (const type of ['keydown', 'pointerdown']) addEventListener(type, () => { touched = true; }, true);
+
   const reported = new Set();
   const report = (type, data) => {
     const key = JSON.stringify([type, data]);
@@ -41,7 +44,7 @@ export function pageHook({ limit }) {
     const known = error instanceof Error || typeof error?.message === 'string';
     const name = known ? error.name || 'Error' : '';
     const message = known ? `${name}: ${error.message}` : String(event.message ?? error).replace(/^Uncaught (\(in promise\) )?/, '');
-    report('error', { name, message: message.slice(0, 500), line: lineOf(error, event) });
+    report('error', { name, message: message.slice(0, 500), line: lineOf(error, event), early: !touched });
   };
   const missing = (element) => {
     const url = element.currentSrc || element.src || element.href || element.data;
@@ -100,7 +103,6 @@ export function pageHook({ limit }) {
   // over, would lock people out of the page, so after a few times it stays shut until they do something.
   const MOST = 5;
   let box = { text: '', times: 0, closed: 0 };
-  let touched = false;
   const early = new Set(); // The messages that came before anything was clicked or pressed.
   const didSomething = () => { touched = true; box.times = 0; };
   tools.storm = (message, use, lines) => report('storm', { message: message.slice(0, 200), use, lines, early: early.has(message) });

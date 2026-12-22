@@ -107,7 +107,7 @@ test('the model hears what went wrong and what was tried', () => {
   const first = ask();
   assert.ok(first.startsWith(fence(html, 'html')));
   assert.match(first, /“A game”[\s\S]+\n1\. ReferenceError: size is not defined, at line 10: `box\(i, size\);`\. H\.\n2\. Nothing happens\n\nThis may be a mistake as well: A note\.\n\nFirst say/);
-  assert.match(first, /OLD:\n```\nlet n = 1;\n```\nNEW:\n```\nlet n = 2;\n```$/);
+  assert.match(first, /OLD:\n```\n\(.+\)\n```\nNEW:\n```\n\(.+\)\n```$/);
   assert.match(ask({ form: 'functions' }), /every function that has to change as a whole[\s\S]+outside of all functions, copy the lines[\s\S]+NEW:/);
   assert.match(ask({ form: 'page' }), /the complete corrected page/);
   assert.doesNotMatch(first, /before/);

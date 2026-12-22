@@ -394,6 +394,20 @@ ${code}
     assert.match(never, /^It is never declared\./);
   });
 
+  test('the model is told whether a mistake shows at once or only later', async () => {
+    const quiz = (first) => `<!doctype html><p id="q"></p><button id="next">Next</button><script>
+      const list = ['One?', 'Two?', 'Three?'], q = document.getElementById('q');
+      let at = ${first};
+      const ask = () => { q.textContent = list[at].toUpperCase(); };
+      document.getElementById('next').onclick = () => { at++; ask(); };
+      ask();
+    </script>`;
+    const [[[now, atOnce]], [[end, later]]] = await tryOut(quiz(3), quiz(0));
+    for (const text of [now, end]) assert.match(text, /^TypeError: .*undefined/);
+    assert.match(atOnce, /as soon as the page opens/);
+    assert.match(later, /not happen when the page opens, but later/);
+  });
+
   test('a button that works only when it is hidden is found, and one that works late is not blamed', async () => {
     const quiz = (then) => `<!doctype html><style>.hidden { display: none; }</style>
       <p id="q"></p><button id="yes">Yes</button><button id="next">Next</button>

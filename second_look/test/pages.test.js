@@ -373,6 +373,10 @@ test('the model is told where a name is declared, and what is not on the page', 
   const code = 'let best = 0, size = 5;\nfunction setUp() {\n  const wide = 9;\n  class Ball {}\n}\nsetUp();';
   const source = withCode('<p id="there"></p>', code);
   const hint = (message, html = source, controls = []) => describe([{ type: 'error', name: message.split(':')[0], message, line: 5 }, ...controls], preparePage(html, { acorn })).problems.at(-1).hint;
+  const when = (early, message = 'TypeError: q is undefined') => describe([{ type: 'error', name: '', message, line: 5, early }], preparePage(source, { acorn })).problems[0].hint;
+  assert.deepEqual([when(true), when(undefined)], ['This happens as soon as the page opens.', '']);
+  assert.match(when(false), /does not happen when the page opens, but later/);
+  assert.doesNotMatch(when(false, 'ReferenceError: size is not defined'), /later/, 'the place where it is declared says more');
   for (const message of ['RangeError: Maximum call stack size exceeded', 'InternalError: too much recursion']) assert.match(hint(message), /^A function calls itself/);
   assert.match(hint('ReferenceError: wide is not defined'), /^It is declared at line 7, `const wide = 9;`, but that only counts inside the function/);
   assert.match(hint("ReferenceError: Can't find variable: Ball"), /declared at line 8, `class Ball \{\}`, but that only counts inside/);
