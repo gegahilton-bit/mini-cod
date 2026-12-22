@@ -268,6 +268,11 @@ test('notes and code without a line are passed on', async () => {
   const engine = script([text(block(page('BAD')))], [text(block(page('GOOD')))]);
   await ask(engine, { test: tester({ BAD: report({ kind: 'error', text: 'The code in onclick cannot be read', code: "say('it's')", hint: 'H' }) }) });
   assert.match(engine.requests[1].messages[1].text, /1\. The code in onclick cannot be read: `say\('it's'\)`\. H/);
+  assert.doesNotMatch(engine.requests[1].messages[1].text, /may be a mistake/);
+
+  const both = script([text(block(page('BAD')))], [text(block(page('GOOD')))]);
+  await ask(both, { test: tester({ BAD: { ...report('TypeError: a'), notes: ['“Reset” stayed disabled.'] } }) });
+  assert.match(both.requests[1].messages[1].text, /\n\nThis may be a mistake as well: “Reset” stayed disabled\.\n\n/);
 });
 
 test('a page that runs but has dead buttons is better than one that does not run', async () => {

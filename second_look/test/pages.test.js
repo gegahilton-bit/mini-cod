@@ -236,10 +236,47 @@ test('a script is only called unreadable when it is', () => {
   assert.equal(hint(page, { acorn })[1], '');
 });
 
+test('a button that is hidden as soon as it works is found, and one that stays disabled is mentioned', () => {
+  const source = withCode('<button id="next">Next</button>\n<button id="reset" disabled>Reset</button>', 'go();');
+  const [problem] = findings(source, { idle: [{ key: '#next', why: 'backwards', id: 'next', labels: ['Next'], selectors: [] }] }).problems;
+  assert.deepEqual([problem.kind, problem.text, problem.line], ['idle', 'Nothing happens when “Next” is clicked', 3]);
+  assert.match(problem.hint, /Hide it at first/);
+
+  const notes = (...rounds) => findings(source, ...rounds.map((disabled) => ({ disabled }))).notes;
+  assert.deepEqual(notes(['Reset']), ['“Reset” could never be clicked, because it stayed disabled.']);
+  assert.deepEqual(notes(['A', 'B']), ['“A” and “B” could never be clicked, because they stayed disabled.']);
+  assert.deepEqual([notes(['Reset'], []), notes(['Reset'], undefined), notes([])], [[], [], []], 'it could be in another round');
+});
+
+test('words that get onto a page by mistake are found', () => {
+  const slip = (source, word, more = {}) => describe([{ type: 'slip', word, text: '', entered: false, ...more }], preparePage(source, { acorn }));
+  const list = withCode('<ul id="list"></ul>', "list.innerHTML = items.map((item) => `<li>${item.nam}</li>`).join('');");
+  const { problems: [problem], notes } = slip(list, 'undefined', { text: 'Buy undefined today' });
+  assert.deepEqual([problem.kind, problem.text, notes], ['slip', 'The page shows “undefined”, as in “Buy undefined today”', []]);
+  assert.match(problem.hint, /misspelled name/);
+  assert.equal(slip(list, 'undefined', { text: 'undefined' }).problems[0].text, 'The page shows “undefined”');
+  assert.match(slip(list, '[object Object]').problems[0].hint, /one of its properties/);
+
+  const remark = ({ problems, notes: [note] }) => [problems.length, note];
+  assert.deepEqual(remark(slip(list, 'NaN', { entered: true, text: 'BMI: NaN' })), [0, 'The page showed “NaN”, as in “BMI: NaN”, at some point during the test.']);
+  assert.deepEqual(remark(slip(withCode('<input id="sum">', 'sum.value = eval(sum.value);'), 'undefined')), [0, 'The page showed “undefined”, at some point during the test.']);
+
+  const nothing = ({ problems, notes: remarks }) => assert.deepEqual([problems, remarks], [[], []]);
+  for (const code of ["const answers = ['null', 'undefined'];", 'say("It is undefined");', "say('It\\'s undefined');", 'say(`${name} is undefined`);']) nothing(slip(withCode('', code), 'undefined'));
+  nothing(slip(withCode('<p>In JavaScript, 0 / 0 is NaN.</p>', 'go();'), 'NaN'));
+  nothing(slip(withCode('', "if (Object.prototype.toString.call(x) === '[object Array]') go();"), '[object Object]'));
+  nothing(describe([{ type: 'missing', url: 'https://api.example/weather.js', tag: 'script' }, { type: 'slip', word: 'undefined', text: '' }], preparePage(list, { acorn })));
+  for (const code of ["if (typeof Chart === 'undefined') go();", 'if (x === undefined) go();', 'say(`${x === undefined ? 1 : 2}`);', '// It is undefined\n']) assert.equal(slip(withCode('', code), 'undefined').problems.length, 1, code);
+  for (const word of ['constructor', '', 'nullify', 'x undefined']) nothing(slip(list, word));
+  assert.match(slip(withCode('', "best.textContent = localStorage.getItem('best');"), 'null').problems[0].hint, /localStorage/);
+  nothing(slip(withCode('<p>null und nichtig</p>', 'go();'), 'null'));
+});
+
 test('a page that sends nonsense cannot break the report', () => {
   const odd = [null, 5, 'x', [], {}, { key: {}, why: 'written', labels: 7 }, { key: 1, why: '__proto__', labels: [{ toString: 1 }, null], selectors: {} }, { why: 'early', labels: ['a'], selectors: [5, '((', null] }];
   for (const value of [undefined, null, 'x', 7, {}, odd]) {
-    assert.deepEqual(findings(page, { idle: value, live: value, links: value, unknown: value }).problems, []);
+    const { problems, notes } = findings(page, { idle: value, live: value, links: value, unknown: value, disabled: value });
+    assert.deepEqual([problems, notes.length < 2], [[], true]);
   }
   assert.doesNotThrow(() => describe([{ type: 'handler', name: '', label: '', code: '', message: '' }], preparePage(page)));
 });

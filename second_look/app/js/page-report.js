@@ -81,15 +81,24 @@ export function describe(events, prepared, { loaded = true, starts = 1, before, 
     add({ kind: 'error', text: message, ...at(prepared.sourceLine(line)), hint });
   }
 
-  // The rest is only worth saying when nothing above explains it.
   const notes = [];
+  for (const { word, text, entered } of events.filter(({ type }) => type === 'slip')) {
+    if (outside.size || noScript || !SLIP.test(word) || isAbout(source, word)) continue;
+    const what = `“${word}”${text && text !== word ? `, as in “${text}”` : ''}`;
+    // What was typed in or worked out from it may not have made any sense.
+    const unclear = /\b(eval|Function)\s*\(/.test(source) || (entered && /^(NaN|Invalid)/.test(word));
+    if (unclear) notes.push(`The page showed ${what}, at some point during the test.`);
+    else add({ kind: 'slip', text: `The page shows ${what}`, hint: SLIPS[word] ?? SLIPS.object });
+  }
+
+  // The rest is only worth saying when nothing above explains it.
   if (!lostScript && !noScript && !problems.some(({ kind }) => kind === 'error' || kind === 'stuck')) {
     const { problems: found, notes: remarks } = describeControls(events, source, lineAt);
     found.forEach(add);
     notes.push(...remarks);
   }
   // A hidden tab does not draw at all.
-  if (!problems.some(({ kind }) => kind !== 'deaf') && !outside.size && !hidden && loaded) {
+  if (!problems.some(({ kind }) => kind !== 'deaf' && kind !== 'slip') && !outside.size && !hidden && loaded) {
     if (before?.blank && after?.blank) {
       add({ kind: 'blank', text: 'The page is blank: nothing can be seen on it', hint: 'Make the page show its content as soon as it opens.' });
     } else if (before?.emptyCanvas && after?.emptyCanvas) {
@@ -106,6 +115,27 @@ export function describe(events, prepared, { loaded = true, starts = 1, before, 
   };
 }
 
+// ---------------------------------------------------------------- words that are there by mistake
+
+const SLIP = /^(undefined|null|NaN|Invalid Date|\[object \w{1,40}\])$/;
+const SLIPS = {
+  undefined: 'A value is shown that does not exist. Look for a misspelled name, a property that is not there or an index that is too high.',
+  null: 'A value is shown that is still empty, such as one from localStorage that has not been saved yet. Give it a value to start with.',
+  NaN: 'Something is worked out with a value that is not a number, such as one that has not been set yet.',
+  'Invalid Date': 'A date is made from something that cannot be read as one.',
+  object: 'A whole object is shown as text. Show one of its properties instead.',
+};
+
+/** Whether the author has written the word on purpose, as in a quiz about JavaScript. */
+function isAbout(source, word) {
+  const part = word.startsWith('[object') ? '[object' : word;
+  const text = source.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->/gi, ' ');
+  if (text.includes(part)) return true;
+  const code = source.replace(/typeof\s+[\w.$]+\s*[!=]==?\s*(['"`])undefined\1/g, '');
+  const strings = code.match(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\[\s\S])*`/g) ?? [];
+  return strings.some((string) => string.replace(/\$\{[^{}]*\}/g, '').includes(part));
+}
+
 // ---------------------------------------------------------------- what does nothing
 
 const GAME = /\bgame\s?over\b|\bscore\b|\byou (win|won|lose|lost)\b|\blives\b/i;
@@ -116,7 +146,9 @@ const HINTS = {
   made: 'They are made without a click listener. Add one when each of them is made.',
   restart: 'What is made for a new start gets no click listener. Add one each time something is made, or listen on the element around them.',
   result: 'It gets the result of a function as its click listener, not the function itself. Write () => doSomething(x) instead of doSomething(x).',
+  backwards: 'It can be seen as long as it has no click listener, and is hidden as soon as it gets one. Hide it at first, and show it when it can be used.',
 };
+const WRITTEN = ['written', 'result', 'backwards']; // Reasons that are about a button in the page's own HTML.
 
 /** Buttons, cards and links that do nothing when they are clicked, and games without any controls. */
 function describeControls(events, source, lineAt) {
@@ -141,7 +173,7 @@ function describeControls(events, source, lineAt) {
     if (!groups.has(why)) groups.set(why, { names: new Set(), index: -1, asked });
     const group = groups.get(why);
     texts(labels).forEach((label) => group.names.add(label));
-    if (group.index < 0) group.index = asked?.index ?? (why === 'written' || why === 'result' ? findButton(source, id, texts(labels)[0]) : -1);
+    if (group.index < 0) group.index = asked?.index ?? (WRITTEN.includes(why) ? findButton(source, id, texts(labels)[0]) : -1);
   }
   const unknown = [...new Set(texts(list('unknown')))].slice(0, 3);
   for (const [why, { names, index, asked }] of groups) {
@@ -154,6 +186,12 @@ function describeControls(events, source, lineAt) {
       ? `The code asks for "${asked.selector}" before there is any, so none of them gets a click listener. Add it when each of them is made, or listen on the element around them.`
       : [HINTS[why], why === 'written' && unknown.length > 0 && `The code looks for ${listOf(unknown)}, which ${unknown.length === 1 ? 'is' : 'are'} not on the page.`].filter(Boolean).join(' ');
     problems.push({ kind: 'idle', text: `${why === 'restart' ? 'After a new start, nothing' : 'Nothing'} happens when ${what}`, ...lineAt(index), hint });
+  }
+
+  const locked = rounds.map(({ disabled }) => texts(disabled)).reduce((all, some) => all.filter((label) => some.includes(label)));
+  if (locked.length) {
+    const names = nameSome([...new Set(locked)]);
+    notes.push(locked.length === 1 ? `${names} could never be clicked, because it stayed disabled.` : `${names} could never be clicked, because they stayed disabled.`);
   }
 
   const links = new Map(list('links').filter(Boolean).map(({ id, label }) => texts([id, label])).filter((link) => link.length === 2));

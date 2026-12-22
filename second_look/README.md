@@ -88,7 +88,10 @@ question ──► model ──► writes code? ──► sandbox runs it ──
   a game or to let the time run out, which is when many mistakes show.
 * **Dead buttons** are noticed too: buttons and cards with no code behind them, or
   that stop working after a new start, links that lead nowhere, and games that react
-  to no key or click. The model is told what to look for in its code.
+  to no key or click. So are words like "undefined" or "NaN" that get onto a page by
+  mistake. The model is told what to look for in its code.
+* **Remarks** are for what may be meant that way, such as a button that stayed
+  disabled the whole time. Nothing is changed because of them unless you ask for it.
 * **A repair counts only if it helps.** The new version is tested like the first
   one, and the better of the two is kept.
 

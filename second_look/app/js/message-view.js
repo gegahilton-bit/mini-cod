@@ -287,6 +287,6 @@ export class ReplyView {
         problems.length > 0 && h('ul', null, problems.map((problem) => h('li', null, problem.text,
           problem.line && h('span', null, ` (line ${problem.line})`), problem.code && h('code', null, problem.code)))),
         more.map((line) => h('p', null, line)),
-        problems.length > 0 && h('button.button', { type: 'button', onclick: () => this.actions.fix(problems) }, 'Ask for another fix')));
+        problems.length > 0 && h('button.button', { type: 'button', onclick: () => this.actions.fix(problems) }, kind === 'fail' ? 'Ask for another fix' : 'Ask for a fix')));
   }
 }

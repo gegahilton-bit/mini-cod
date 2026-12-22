@@ -28,7 +28,8 @@ async function listen(...tries) {
 }
 
 test('short limits are waited out', async () => {
-  assert.deepEqual(await listen([problem('rush', 12000)], ['a', 'b']), { waits: [[13, 'rush']], heard: 'ab', count: 2, error: null });
+  // Half a second is added, so this one is between 12.6 and 13 s, also on a slow computer.
+  assert.deepEqual(await listen([problem('rush', 12490)], ['a', 'b']), { waits: [[13, 'rush']], heard: 'ab', count: 2, error: null });
   assert.deepEqual((await listen([problem('rush')], [problem('rush')], ['a'])).waits, [[20, 'rush'], [40, 'rush']], 'a minute in all when the end is not known');
   assert.deepEqual((await listen([problem('busy')], ['a'])).waits, [[5, 'busy']]);
 });

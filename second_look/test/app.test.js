@@ -280,6 +280,87 @@ ${code}
     assert.deepEqual(errors, []);
   });
 
+  test('a button that works only when it is hidden is found, and one that works late is not blamed', async () => {
+    const quiz = (then) => `<!doctype html><style>.hidden { display: none; }</style>
+      <p id="q"></p><button id="yes">Yes</button><button id="next">Next</button>
+      <script>
+        let n = 0;
+        const next = document.getElementById('next');
+        const show = () => { document.getElementById('q').textContent = 'Question ' + ++n; next.classList.remove('hidden'); };
+        document.getElementById('yes').onclick = () => { next.onclick = show; ${then} };
+        show();
+      </script>`;
+    const late = `<!doctype html><div id="menu"><button id="go">Start</button></div><p id="game" hidden>Go!</p>
+      <script>
+        const start = () => { document.getElementById('menu').hidden = true; document.getElementById('game').hidden = false; };
+        setTimeout(() => {
+          document.getElementById('go').addEventListener('click', start);
+          document.addEventListener('keydown', ({ key }) => { if (key === 'Enter') start(); });
+        }, 5000);
+      </script>`;
+    const [backwards, good, slow] = await tryOut(quiz("next.classList.add('hidden');"), quiz(''), late);
+    assert.deepEqual(backwards.map(([text]) => text), ['Nothing happens when “Next” is clicked']);
+    assert.match(backwards[0][1], /hidden as soon as it gets one/);
+    assert.deepEqual([good, slow], [[], []]);
+    assert.deepEqual(errors, []);
+  });
+
+  test('a button that stays disabled is mentioned, and never clicked', async () => {
+    const notes = await page.evaluate(async (all) => {
+      const { testPage } = await import('/js/pages.js');
+      const reports = [];
+      for (const html of all) reports.push(await testPage(html));
+      return reports.map(({ problems, notes: remarks }) => [problems, remarks]);
+    }, ['', 'reset.disabled = false;', 'reset.disabled = false; setTimeout(() => { reset.disabled = true; }, 100);'].map((more) => `<!doctype html><p id="n">0</p><button id="start">Start</button><button id="reset" disabled>Reset</button>
+      <script>
+        const start = document.getElementById('start'), reset = document.getElementById('reset');
+        let past = [];
+        start.onclick = () => { past.push(1); document.getElementById('n').textContent = past.length; ${more} };
+        reset.onclick = () => { past.pop().toFixed(); reset.disabled = !past.length; };
+      </script>`));
+    assert.deepEqual(notes, [[[], ['“Reset” could never be clicked, because it stayed disabled.']], [[], []], [[], []]]);
+    assert.deepEqual(errors, []);
+  });
+
+  test('typing and clicking are like those of a person', async () => {
+    const [echo, picky] = await tryOut(
+      `<!doctype html><input id="field"><p id="echo"></p><script>
+        document.getElementById('field').addEventListener('input', ({ data }) => { document.getElementById('echo').textContent += data; });
+      </script>`,
+      `<!doctype html><button id="b">One</button><p id="n"></p><script>
+        const b = document.getElementById('b');
+        let busy = false;
+        const done = () => { busy = b.disabled = false; };
+        for (const type of ['pointerdown', 'click']) {
+          b.addEventListener(type, () => {
+            if (type === 'click') return;
+            if (busy) nobodyCanDoThis();
+            busy = b.disabled = true;
+            setTimeout(done, 900);
+          });
+        }
+      </script>`,
+    );
+    assert.deepEqual([echo, picky], [[], []]);
+    assert.deepEqual(errors, []);
+  });
+
+  test('words that get onto a page by mistake are found', async () => {
+    const [list, drawn, told, best, quiz] = await tryOut(
+      "<!doctype html><ul id=\"list\"></ul><script>list.innerHTML = [{ name: 'Tea' }].map((item) => '<li>Buy <b>' + item.title + '</b> today</li>').join('');</script>",
+      "<!doctype html><canvas></canvas><button>Go</button><script>let score; const pen = document.querySelector('canvas').getContext('2d'); document.querySelector('button').onclick = () => { score += 1; pen.fillText('Score: ' + score, 9, 20); };</script>",
+      "<!doctype html><button>Finish</button><script>document.querySelector('button').onclick = () => alert('You got ' + ({}).points + ' points');</script>",
+      "<!doctype html><p id=\"best\"></p><button>Play</button><script>best.textContent = 'Best: ' + localStorage.getItem('best'); document.querySelector('button').onclick = () => { localStorage.setItem('best', 5); };</script>",
+      "<!doctype html><p>What is typeof x?</p><button>number</button><script>document.querySelector('button').onclick = ({ target }) => { target.textContent = target.textContent === 'number' ? 'undefined' : 'number'; };</script>",
+    );
+    assert.deepEqual([list, drawn, told, best].map((problems) => problems.map(([text]) => text)), [
+      ['The page shows “undefined”, as in “Buy undefined today”'], ['The page shows “NaN”, as in “Score: NaN”'], ['The page shows “undefined”, as in “You got undefined points”'],
+      ['The page shows “null”, as in “Best: null”'],
+    ]);
+    assert.deepEqual(quiz, [], 'here the word is meant to be there');
+    assert.deepEqual(errors, []);
+  });
+
   test('a mistake that needs a click anywhere, or a timer that never stops, is found', async () => {
     const timer = (end) => `<!doctype html><button id="go">Start</button><p id="left">30</p><script>
       let left = 30, clock;

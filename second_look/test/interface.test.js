@@ -44,7 +44,12 @@ test('the tag tells a passed, a fixed, a failed and a half-tested page apart', (
   assert.equal(page({ state: 'untested' }).kind, 'none');
 
   const notes = ['Nothing happens when “Buy” is clicked, because the page has no code for that.'];
-  for (const state of ['passed', 'fixed', 'failed']) assert.ok(page({ state, notes, problems: [{ text: 'a' }] }).more.includes(notes[0]), state);
+  assert.ok(page({ state: 'failed', notes, problems: [{ text: 'a' }] }).more.includes(notes[0]));
+  for (const [state, text] of [['passed', /no errors, 1 remark$/], ['fixed', /none left, 1 remark$/]]) {
+    const noted = page({ state, notes });
+    assert.match(noted.text, text);
+    assert.deepEqual([noted.kind, noted.problems], ['pass', [{ text: notes[0] }]]);
+  }
 });
 
 test('problems can be sent back to the model', () => {

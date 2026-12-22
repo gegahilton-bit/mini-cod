@@ -296,7 +296,7 @@ async function checkPage(reply, { request, test, persist, signal, onChange }) {
   }
 }
 
-const WEIGHT = { stuck: 6, blank: 6, storm: 6, deaf: 6, error: 3, idle: 2, missing: 1, link: 1 };
+const WEIGHT = { stuck: 6, blank: 6, storm: 6, deaf: 6, error: 3, idle: 2, slip: 2, missing: 1, link: 1 };
 
 /** A script that cannot be read hides every other mistake in it, so it counts for the most. */
 function severity({ problems }) {
@@ -313,6 +313,7 @@ function isBetter(report, than) {
 async function repair({ html, report }, { engine, model, think, context, request, check, failed, signal, pause, onChange }) {
   const list = report.problems.map(({ text, line, code, hint }, index) =>
     [`${index + 1}. ${text}${code ? `${line ? `, at line ${line}` : ''}: \`${code}\`` : ''}`, hint].filter(Boolean).join('. '));
+  const remarks = report.notes?.length > 0 && `This may be a mistake as well: ${report.notes.join(' ')}`;
   const warning = failed && `An earlier attempt at fixing it led to this instead: ${failed.problems.map(({ text }) => text).join('; ')}`;
   const messages = [
     { role: 'system', text: 'You fix web pages. You reply with the whole corrected page and nothing else.' },
@@ -321,6 +322,7 @@ async function repair({ html, report }, { engine, model, think, context, request
       text: [
         `This page was made for the request: “${request.text.slice(0, 1500)}”`,
         `It was opened in a browser and tried, and this went wrong:\n${list.join('\n')}`,
+        remarks,
         warning,
         replaceFence('', { start: 0, end: 0 }, html),
         'Find what causes each problem and fix it. Keep everything else as it is. Reply with the complete page in one ```html block, from the first line to </html>, leaving nothing out.',

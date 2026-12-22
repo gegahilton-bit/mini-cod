@@ -248,7 +248,7 @@ export function openPage(parent, prepared, { testing = false, title = 'Page', on
 
 /** The page can send whatever it likes, so nothing is taken for granted about what arrives. */
 function tidy(data) {
-  const texts = Object.fromEntries(['type', 'name', 'message', 'url', 'tag', 'use', 'label', 'code'].map((key) => [key, String(data[key] ?? '').slice(0, 500)]));
+  const texts = Object.fromEntries(['type', 'name', 'message', 'url', 'tag', 'use', 'label', 'code', 'word', 'text'].map((key) => [key, String(data[key] ?? '').slice(0, 500)]));
   return { ...data, ...texts, line: Number(data.line) || 0 };
 }
 

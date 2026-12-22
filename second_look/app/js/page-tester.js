@@ -7,8 +7,8 @@ export function pageTester(tools) {
   const { all, shown, visible, hears } = controls;
   // Looked up before the page can use these names for things of its own.
   const {
-    addEventListener, Array, Boolean, console, Date: RealDate, Element, Event, getComputedStyle,
-    HTMLCanvasElement, KeyboardEvent, Map, Math, MessageChannel, MouseEvent, Number, Object, parseFloat, performance,
+    addEventListener, Array, Boolean, CanvasRenderingContext2D, console, Date: RealDate, Element, Event, getComputedStyle,
+    HTMLCanvasElement, InputEvent, KeyboardEvent, Map, Math, MessageChannel, MouseEvent, Number, Object, parseFloat, performance,
     PointerEvent, Promise, Proxy, Reflect, scrollBy, Set, String, Uint32Array, WeakMap,
   } = window;
 
@@ -142,6 +142,7 @@ export function pageTester(tools) {
   // After a message, some games load themselves again. That takes a moment of real time.
   const rest = (message) => {
     said = String(message);
+    checkWords(said);
     if ([...document.scripts].some((script) => /\breload\b|location/.test(script.textContent))) nap = 60;
   };
   dialogs.alert = rest;
@@ -211,6 +212,38 @@ export function pageTester(tools) {
     };
   };
 
+  // Words that only get onto a page by mistake.
+  const SLIP = /undefined|(?<![\p{L}\d])(?:NaN|null)(?![\p{L}\d])|\[object \w+\]|Invalid Date/u;
+  const slips = new Set();
+  let entered = false; // Whether anything has been typed in, which may have made no sense.
+  const checkWords = (text, words = text) => {
+    const [slip] = SLIP.exec(text) ?? [];
+    if (!slip || slips.has(slip)) return;
+    slips.add(slip);
+    const at = Math.max(0, words.search(SLIP) - 30);
+    tell('slip', { word: slip, text: `${at ? '…' : ''}${words.slice(at, at + 60)}${words.length > at + 60 ? '…' : ''}`, entered });
+  };
+  const textOf = (element) => element.textContent.replace(/\s+/g, ' ').trim();
+  const checkText = () => {
+    if (!document.body) return;
+    const nodes = document.createTreeWalker(document.body, 4); // Only the text.
+    for (let left = 4000; left && nodes.nextNode(); left--) {
+      const { data, parentElement: parent } = nodes.currentNode;
+      if (!SLIP.test(data) || !shown(parent)) continue;
+      let around = parent; // "Score: NaN" says more than "NaN".
+      while (around.parentElement && textOf(around).length < 12 && textOf(around.parentElement).length < 60) around = around.parentElement;
+      checkWords(data, textOf(around));
+    }
+    for (const { value } of visible('input, textarea')) checkWords(String(value));
+  };
+  for (const name of ['fillText', 'strokeText']) {
+    const draw = CanvasRenderingContext2D.prototype[name];
+    CanvasRenderingContext2D.prototype[name] = function (text) {
+      checkWords(String(text));
+      return draw.apply(this, arguments);
+    };
+  }
+
   // ------------------------------------------------ hands
 
   // Otherwise a form that is not filled in correctly takes the keyboard away from the app in Firefox.
@@ -224,17 +257,16 @@ export function pageTester(tools) {
     date: ['2024-05-17', '2030-01-01'], time: ['10:30', '23:59'], month: ['2024-05'], week: ['2024-W20'], 'datetime-local': ['2024-05-17T10:30'], color: ['#3366cc', '#ffcc00'],
   };
   const WORDS = ['test', 'a', 'e', 'Hello world', '7'];
-  const FIELDS = 'input, textarea, select';
+  const choices = (list) => [...list.options].filter((option) => !option.selected && !option.disabled && !option.parentElement.disabled);
+  /** Everything that a person could fill in right now. */
+  const fields = () => visible('input, textarea, select').filter((element) => !element.matches(':disabled') && !element.readOnly
+    && !/^(checkbox|radio|button|submit|reset|file|hidden|image)$/.test(element.type) && (!element.options || choices(element).length > 0));
   /** Fills in a field the way a person could. `pick` chooses from a list. With `keep`, a value that is there stays. */
   const fill = (element, pick, keep = false) => {
     const { type, min, max, maxLength } = element;
-    if (element.matches(':disabled') || element.readOnly) return false;
-    if (element.tagName === 'SELECT') {
-      const options = [...element.options].filter((option) => !option.selected && !option.disabled && !option.parentElement.disabled);
-      if (!options.length) return false;
-      pick(options).selected = true;
-    } else if (/^(checkbox|radio|button|submit|reset|file|hidden|image)$/.test(type)) {
-      return false;
+    let data = null;
+    if (element.options) {
+      pick(choices(element)).selected = true;
     } else if (keep && element.value) {
       // Still worth telling the page about, because that is when it does its work.
     } else if (type === 'range') {
@@ -243,9 +275,11 @@ export function pageTester(tools) {
     } else {
       const value = pick(SAMPLES[type] ?? WORDS);
       element.value = maxLength > 0 ? value.slice(0, maxLength) : value;
+      data = element.value;
+      entered = true;
     }
-    for (const event of ['input', 'change']) element.dispatchEvent(new Event(event, { bubbles: true }));
-    return true;
+    element.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data }));
+    element.dispatchEvent(new Event('change', { bubbles: true }));
   };
   const key = (type, [name, code, number], target = document.activeElement ?? document.body ?? document) => {
     const event = new KeyboardEvent(type, { key: name, code, bubbles: true, cancelable: true });
@@ -283,7 +317,8 @@ export function pageTester(tools) {
   };
   /** `step` is "down", "move", "up" or "click". */
   const mouse = ({ target, clientX, clientY }, step, buttons = 0) => {
-    if (!target.isConnected) return; // Gone since the last step, so nobody could click it.
+    // Gone or disabled since the last look or step, so nobody could click it.
+    if (!target.isConnected || target.closest('button:disabled, input:disabled, select:disabled, textarea:disabled')) return;
     const init = { bubbles: true, cancelable: true, view: window, button: 0, buttons, clientX, clientY };
     if (step === 'click') {
       // The first click on a label would take the keyboard away from the app in Firefox. A second one does not.
@@ -295,6 +330,8 @@ export function pageTester(tools) {
   };
   const tap = (spot) => {
     if (!spot) return;
+    controls.use(spot.target);
+    entered ||= /^[\d.,+*/=()×÷−–-]$/.test(textOf(spot.target)); // The keys of a calculator.
     mouse(spot, 'down', 1);
     mouse(spot, 'up');
     mouse(spot, 'click');
@@ -313,12 +350,14 @@ export function pageTester(tools) {
   const inspect = (elements = controls.usable()) => {
     const start = clock();
     controls.inspect(elements, under);
+    checkText();
     spent += clock() - start;
   };
   const useEverything = async () => {
     fast = document.hidden; // Timers are far too slow in a hidden tab.
-    for (const element of visible(FIELDS).slice(0, 10)) {
-      if (fill(element, (list) => list[0], true)) tried.fields++;
+    for (const element of fields().slice(0, 10)) {
+      fill(element, (list) => list[0], true);
+      tried.fields++;
     }
     await pause(30);
     inspect();
@@ -386,6 +425,7 @@ export function pageTester(tools) {
     fast = true;
     await pause(idle);
     let buttons = controls.usable();
+    inspect(buttons); // Some pages take a moment until they are ready.
     let hearsKeys = false;
     let hearsClicks = false;
     const startIt = () => tap(buttons.filter((button) => STARTS.test(nameOf(button))).map((button) => under(button)).find(Boolean));
@@ -406,7 +446,7 @@ export function pageTester(tools) {
       }
       if (turn === 60 || turn === 600) await leaveAlone();
       const canvas = any(visible('canvas'));
-      const field = any(visible(FIELDS));
+      const field = any(fields());
       if (!tasks.size && !hearsKeys && !hearsClicks && !canvas && !field && !buttons.length) break; // Nothing can happen any more.
       // Long games and timers need a stretch in which nothing stops them or starts them again.
       const steady = turn % 500 >= 100 && turn % 500 < 400;
@@ -423,7 +463,7 @@ export function pageTester(tools) {
         const spot = under(canvas, luck(), luck());
         if (spot) mouse(spot, 'move');
         if (spot && luck() < 0.6) tap(spot);
-      } else if (field && choice < 0.9) {
+      } else if (field && luck() < (buttons.length ? 0.3 : 0.9)) {
         fill(field, any);
         press(ENTER, field);
         key('keyup', ENTER, field);

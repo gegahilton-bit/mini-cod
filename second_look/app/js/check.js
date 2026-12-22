@@ -8,6 +8,7 @@ const RUNS = 'This shows that the page runs, not that it does everything you ask
 /**
  * Returns { kind, text, more, problems } or null when there is nothing to say.
  * `kind` is 'pass', 'fail', 'partly' or 'none'. `more` has the details, one line each.
+ * `problems` is what the model can be asked to fix. For a good page, these are remarks that may be nothing.
  */
 export function describeCheck({ status, check, mismatch, parts }) {
   if (check) return describePage(check);
@@ -29,6 +30,8 @@ function describePage({ state, problems, notes = [], fixed, tried, outside, unsu
   const did = tried ? describeTried(tried) : '';
   const opened = `The page was opened${did ? ` and tried out: ${did}` : ''}.`;
   const blocked = outside.length ? `Pages here cannot reach ${listOf(outside)}, so that part was not tested.` : '';
+  const remarks = notes.map((text) => ({ text }));
+  const noted = notes.length ? `, ${count(notes.length, 'remark')}` : '';
 
   if (state === 'failed') {
     const why = [
@@ -43,16 +46,16 @@ function describePage({ state, problems, notes = [], fixed, tried, outside, unsu
       problems,
     };
   }
-  if (unsure) return { kind: 'partly', text: 'Page only partly tested', more: [opened, blocked, ...notes].filter(Boolean), problems: [] };
+  if (unsure) return { kind: 'partly', text: `Page only partly tested${noted}`, more: [opened, blocked].filter(Boolean), problems: remarks };
   if (state === 'fixed') {
     return {
       kind: 'pass',
-      text: `Page tested and fixed: ${count(fixed.length, 'problem')} found, none left`,
-      more: [...fixed.map(({ text }) => `Fixed: ${text}`), opened, blocked, ...notes, RUNS].filter(Boolean),
-      problems: [],
+      text: `Page tested and fixed: ${count(fixed.length, 'problem')} found, none left${noted}`,
+      more: [...fixed.map(({ text }) => `Fixed: ${text}`), opened, blocked, RUNS].filter(Boolean),
+      problems: remarks,
     };
   }
-  return { kind: 'pass', text: 'Page tested: no errors', more: [opened, blocked, ...notes, RUNS].filter(Boolean), problems: [] };
+  return { kind: 'pass', text: `Page tested: no errors${noted}`, more: [opened, blocked, RUNS].filter(Boolean), problems: remarks };
 }
 
 /** What to ask the model when a page has problems. */
