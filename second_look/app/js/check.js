@@ -1,5 +1,6 @@
 // The line under an answer that says what was checked, and what was not.
 
+import { showsResult } from './code-check.js';
 import { describeTried } from './pages.js';
 import { count } from './text.js';
 
@@ -12,10 +13,20 @@ const RUNS = 'This shows that the page runs, not that it does everything you ask
 export function describeCheck({ status, check, parts }) {
   if (check) return describePage(check);
   if (status !== 'done') return null;
-  if (parts.some((part) => part.type === 'code' && part.ok)) {
-    return { kind: 'pass', text: 'Worked out with code', more: ['The code above was run and its result was used. Look it over if a lot depends on the answer.'], problems: [] };
+  return describeRuns(parts.filter((part) => part.type === 'code' && part.ok), parts);
+}
+
+function describeRuns(runs, parts) {
+  const answer = parts.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
+  const real = runs.filter((run) => run.computed !== false);
+  if (real.some((run) => showsResult(run.output, answer))) {
+    return { kind: 'pass', text: 'Worked out with code', more: ['The code above was run and its result is in the answer. Look the code over if a lot depends on it.'], problems: [] };
   }
-  return { kind: 'none', text: 'Not checked. Verify anything important.', more: [], problems: [] };
+  if (real.length) {
+    return { kind: 'fail', text: 'The answer does not match what the code found', more: ['Open “Ran code” above and compare the two before you rely on the answer.'], problems: [] };
+  }
+  const more = runs.length ? ['The code above only prints an answer the model already had, so it proves nothing.'] : [];
+  return { kind: 'none', text: 'Not checked. Verify anything important.', more, problems: [] };
 }
 
 function describePage({ state, problems, fixed, tried, outside, unsure, tooBig, repairStopped, repairError }) {

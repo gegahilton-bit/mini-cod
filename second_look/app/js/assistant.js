@@ -9,6 +9,7 @@ import { estimateTokens, isStuck, newId } from './text.js';
 
 const MOST_RUNS = 6;
 const MOST_REPAIRS = 2;
+const TOOL_COST = 320; // Tokens for the description of the tool, measured with Qwen 3.5.
 
 export function systemPrompt({ tools, instructions = '', now = new Date() }) {
   const today = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -54,7 +55,7 @@ export async function answer({ engine, model, think, history, instructions, cont
   try {
     const usable = history.filter((message) => message.role === 'user' || textOf(message));
     const tools = run && model.tools ? [TOOL] : [];
-    const fit = fitMessages({ system: systemPrompt({ tools: tools.length > 0, instructions }), history: usable.map((message) => toModel(message, model)), context });
+    const fit = fitMessages({ system: systemPrompt({ tools: tools.length > 0, instructions }), history: usable.map((message) => toModel(message, model)), context, extra: tools.length ? TOOL_COST : 0 });
     reply.dropped = fit.dropped;
     const talk = { engine, model, think, context, room: fit.room, signal, onChange };
     await write(reply, { ...talk, messages: fit.messages, tools, run });
@@ -174,8 +175,8 @@ async function runCall(call, { results, reply, run, signal, onChange }) {
   reply.parts.push(part);
   reply.activity = 'running';
   onChange();
-  const { ok, output, ms } = await run(code, signal);
-  Object.assign(part, { ok, output, ms });
+  const { ok, output, ms, computed } = await run(code, signal);
+  Object.assign(part, { ok, output, ms, computed });
   results.set(code, output);
   onChange();
   if (results.size >= MOST_RUNS) return `${output}\n\nNo more code can be run. Answer with what is known.`;

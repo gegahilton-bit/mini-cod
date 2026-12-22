@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as acorn from '../app/vendor/acorn.js';
 import { answer, newReply, systemPrompt, textOf } from '../app/js/assistant.js';
+import { showsResult } from '../app/js/code-check.js';
 import { fitMessages } from '../app/js/context.js';
 import { EngineError } from '../app/js/engines.js';
-import { codeFrom, returnLast } from '../app/js/runner.js';
+import { codeFrom, prepareCode } from '../app/js/runner.js';
 
 const model = { id: 'm', name: 'm', tools: true, thinks: true };
 const text = (value) => ({ type: 'text', text: value });
@@ -53,10 +54,10 @@ test('a plain answer', async () => {
 test('code is run and its result is given to the model', async () => {
   const engine = script([thinking('sum'), call('1+1')], [text('It is 2.')]);
   const ran = [];
-  const reply = await ask(engine, { run: async (code) => { ran.push(code); return { ok: true, output: '2', ms: 1 }; } });
+  const reply = await ask(engine, { run: async (code) => { ran.push(code); return { ok: true, output: '2', ms: 1, computed: true }; } });
   assert.deepEqual(ran, ['1+1']);
   assert.equal(kinds(reply), 'thinking,code,text');
-  assert.deepEqual({ ...reply.parts[1] }, { type: 'code', code: '1+1', output: '2', ok: true, ms: 1 });
+  assert.deepEqual({ ...reply.parts[1] }, { type: 'code', code: '1+1', output: '2', ok: true, ms: 1, computed: true });
   assert.deepEqual(engine.requests[1].messages.slice(2), [
     { role: 'assistant', text: '', thinking: 'sum', calls: [call('1+1')] },
     { role: 'tool', name: 'run_javascript', callId: 'c1+1', text: '2' },
@@ -283,6 +284,7 @@ test('old versions of a page make way before whole messages do', () => {
 });
 
 test('a message that cannot fit is refused with advice', () => {
+  assert.equal(fitMessages({ system: 'S', history: [user('Hi')], context: 8192, extra: 300 }).room, fitMessages({ system: 'S', history: [user('Hi')], context: 8192 }).room - 300);
   assert.throws(() => fitMessages({ system: 'S', history: [user(long('word', 9000))], context: 8192 }), (error) => error.kind === 'too-long' && /Shorten it by about \d+%/.test(error.message));
 });
 
@@ -307,7 +309,7 @@ test('code is found in whatever form a model sends it', () => {
 
 test('the last expression becomes the result', async () => {
   const AsyncFunction = (async () => {}).constructor;
-  const value = (code) => new AsyncFunction(returnLast(acorn, code))();
+  const value = (code) => new AsyncFunction(prepareCode(acorn, code).runnable)();
   assert.equal(await value('const a = 2; a * 21'), 42);
   assert.equal(await value('const a = await Promise.resolve(3)\na // done'), 3);
   assert.deepEqual(await value('({ a: 1 })'), { a: 1 });
@@ -317,6 +319,57 @@ test('the last expression becomes the result', async () => {
   assert.equal(await value('"just text"'), 'just text');
   assert.equal(await value('1, 2;'), 2);
   assert.equal(await value(''), undefined);
-  assert.throws(() => returnLast(acorn, 'let a = 1;\nlet b = ;'), /SyntaxError: Unexpected token, on line 2: let b = ;/);
-  assert.throws(() => returnLast(acorn, 'import x from "x"'), /cannot be imported/);
+  assert.throws(() => prepareCode(acorn, 'let a = 1;\nlet b = ;'), /SyntaxError: Unexpected token, on line 2: let b = ;/);
+  assert.throws(() => prepareCode(acorn, 'import x from "x"'), /cannot be imported/);
+});
+
+test('code that only prints a finished answer is told apart from real work', () => {
+  const computed = (code) => prepareCode(acorn, code).computed;
+  for (const code of [
+    'console.log("Canberra")',
+    'const answer = "Canberra";\nconsole.log("The answer is " + answer);',
+    'console.log(`It is ${42}`)',
+    'function f() { return 42 } console.log(f())',
+    'console.log(JSON.stringify({ a: [1, 2] }), String(5), (-3).toString())',
+    '"4711"',
+  ]) assert.equal(computed(code), false, code);
+  for (const code of [
+    '86.4 * 1.12 / 3',
+    'const a = 2, b = 3; console.log(a + b)',
+    'console.log("strawberry".split("r").length - 1)',
+    'console.log("strawberry".length)',
+    'console.log(new Date(1969, 6, 20).getDay())',
+    'console.log(parseInt("1101", 2))',
+    'let n = 0; for (const c of "abc") n += 1; console.log(n)',
+    'console.log("Sum: " + (1 + 2))',
+    'console.log([3, 1, 2].sort())',
+    'console.log(Math.max(3, 7))',
+  ]) assert.equal(computed(code), true, code);
+});
+
+test('the answer is compared with what the code printed', () => {
+  for (const [output, text] of [
+    ['32.256000000000004', 'That is £32.26 each.'],
+    ['32.256', 'Rund 32,26 € pro Person.'],
+    ['1234567', 'It comes to 1,234,567.'],
+    ['1234567', 'About 1.2 million.'],
+    ['1234567.891', 'Genau 1 234 567,89.'],
+    ['0.175', 'That is 17.5%.'],
+    ['99.96', 'Roughly 100.0 km'],
+    ['99.96', '100'],
+    ['5002', 'About 5,000.'],
+    ['442450701', '48213 × 9177 = 442,450,701'],
+    ['Total: 45\nSteps: 12', 'The total is 45.'],
+    ['6', 'There are six of them.'],
+    ['Sunday', 'It was a Sunday.'],
+    ['true', 'Yes, it is.'],
+  ]) assert.equal(showsResult(output, text), true, `${output} | ${text}`);
+  for (const [output, text] of [
+    ['32.256', 'That is £28.80 each.'],
+    ['859', 'The number is 3543.'],
+    ['442450701', 'The answer is 442,252,701.'],
+    ['5400', 'It takes about 5 hours.'],
+    ['95.2', 'About 100.'],
+    ['1969', 'I am not sure.'],
+  ]) assert.equal(showsResult(output, text), false, `${output} | ${text}`);
 });

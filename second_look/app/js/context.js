@@ -7,13 +7,13 @@ import { estimateTokens } from './text.js';
 const PICTURE = 1500;
 
 /**
- * `history` ends with the message to answer. Returns the messages to send, how many earlier ones
- * were left out, and how many tokens remain for the answer.
+ * `history` ends with the message to answer, and `extra` is what else is sent along, in tokens.
+ * Returns the messages to send, how many earlier ones were left out, and how many tokens remain for the answer.
  */
-export function fitMessages({ system, history, context }) {
+export function fitMessages({ system, history, context, extra = 0 }) {
   const reserve = Math.min(8192, Math.round(context * 0.4));
   const budget = context - reserve;
-  const fixed = cost({ text: system });
+  const fixed = cost({ text: system }) + extra;
   const last = history.at(-1);
   if (fixed + cost(last) > budget) {
     const over = Math.min(99, Math.ceil((1 - Math.max(0, budget - fixed) / cost(last)) * 100));

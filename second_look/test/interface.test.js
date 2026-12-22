@@ -11,9 +11,14 @@ const page = (check) => describeCheck({ status: 'done', parts: [], check: { prob
 test('the tag under an answer only claims what was checked', () => {
   const plain = { status: 'done', check: null };
   assert.equal(describeCheck({ ...plain, parts: [{ type: 'text', text: 'Paris.' }] }).kind, 'none');
-  assert.equal(describeCheck({ ...plain, parts: [{ type: 'code', ok: true }] }).kind, 'pass');
-  assert.equal(describeCheck({ ...plain, parts: [{ type: 'code', ok: false }] }).kind, 'none', 'code that failed proves nothing');
-  assert.equal(describeCheck({ ...plain, status: 'stopped', parts: [{ type: 'code', ok: true }] }), null);
+  const ran = { type: 'code', ok: true, computed: true, output: '32.256000000000004' };
+  assert.equal(describeCheck({ ...plain, parts: [ran, { type: 'text', text: 'Each of you pays 32.26.' }] }).kind, 'pass');
+  assert.equal(describeCheck({ ...plain, parts: [ran, { type: 'text', text: 'Each of you pays 28.80.' }] }).kind, 'fail', 'the answer has to show the result');
+  assert.equal(describeCheck({ ...plain, parts: [{ ...ran, ok: false }] }).kind, 'none', 'code that failed proves nothing');
+  const printed = describeCheck({ ...plain, parts: [{ ...ran, computed: false }] });
+  assert.equal(printed.kind, 'none', 'code that only prints a finished answer proves nothing');
+  assert.match(printed.more[0], /proves nothing/);
+  assert.equal(describeCheck({ ...plain, status: 'stopped', parts: [ran] }), null);
   assert.equal(describeCheck({ ...plain, status: 'running', parts: [] }), null);
 });
 

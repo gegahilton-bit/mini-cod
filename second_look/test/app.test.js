@@ -1,0 +1,141 @@
+// The whole app in a real browser, with a stand-in for the model.
+// This needs Playwright and Node 20 or newer. Without them, these tests are skipped:
+//   npm install --no-save playwright && npx playwright install chromium
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import net from 'node:net';
+import path from 'node:path';
+import { after, before, beforeEach, describe, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { startFakeOllama } from './fake-ollama.js';
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+async function openBrowser() {
+  if (parseInt(process.versions.node, 10) < 20) return null; // Playwright would end the whole run.
+  try {
+    return await createRequire(import.meta.url)('playwright').chromium.launch();
+  } catch {
+    return null;
+  }
+}
+
+const browser = await openBrowser();
+
+describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be used here' }, () => {
+  let server;
+  let ollama;
+  let url;
+  let page;
+  let errors;
+
+  before(async () => {
+    ollama = await startFakeOllama({ delay: 1 });
+    const free = net.createServer().listen(0, '127.0.0.1');
+    await new Promise((resolve) => { free.once('listening', resolve); });
+    const { port } = free.address();
+    await new Promise((resolve) => { free.close(resolve); });
+    server = spawn(process.execPath, ['server.js'], { cwd: root, env: { ...process.env, PORT: String(port), HOST: '' } });
+    await new Promise((resolve) => { server.stdout.once('data', resolve); });
+    url = `http://localhost:${port}/`;
+  });
+
+  after(async () => {
+    await browser.close();
+    server.kill();
+    ollama.stop();
+  });
+
+  beforeEach(async () => {
+    await page?.context().close();
+    page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+    page.setDefaultTimeout(15000);
+    errors = [];
+    await page.exposeFunction('noteError', (text) => { errors.push(text); });
+    // Only the stand-in may be used, even if a real Ollama is running on this computer.
+    await page.route('http://127.0.0.1:11434/**', (route) => route.abort('connectionrefused'));
+    await page.addInitScript((address) => {
+      if (window !== top) return; // The pages that are being tested have mistakes of their own.
+      addEventListener('error', (event) => window.noteError(event.message));
+      addEventListener('unhandledrejection', (event) => window.noteError(String(event.reason)));
+      if (localStorage.getItem('second-look')) return;
+      localStorage.setItem('second-look', JSON.stringify({ connection: { kind: 'ollama', url: address, key: '' } }));
+    }, ollama.url);
+    await page.goto(url);
+    await page.waitForFunction(() => document.querySelector('#model').value === 'fake:4b');
+  });
+
+  const ask = async (question) => {
+    const count = await page.locator('.reply').count();
+    await page.fill('#question', question);
+    await page.press('#question', 'Enter');
+    await page.waitForFunction((before) => document.querySelectorAll('.reply').length > before && document.querySelector('#stop').hidden, count);
+    await page.waitForSelector('.message:last-child .message-actions');
+    return page.locator('.reply').last();
+  };
+
+  test('sums are worked out with code', async () => {
+    const reply = await ask('What is the sum?');
+    assert.match(await reply.locator('.prose').innerText(), /32\.26/);
+    assert.match(await reply.locator('.tag').innerText(), /Worked out with code/);
+    assert.deepEqual(errors, []);
+  });
+
+  test('code counts as a check only when it proves something', async () => {
+    assert.match(await (await ask('Just guess')).locator('.tag').innerText(), /Not checked/);
+    assert.match(await (await ask('Let it differ')).locator('.tag').innerText(), /The answer does not match what the code found/);
+    assert.deepEqual(errors, []);
+  });
+
+  test('a broken page is found, sent back and shown fixed', async () => {
+    const reply = await ask('Make something broken');
+    assert.match(await reply.locator('.tag').innerText(), /Page tested and fixed: 1 problem found, none left/);
+    await reply.getByText('Open page').click();
+    const inside = page.frameLocator('#panel iframe').frameLocator('iframe');
+    await inside.locator('#more').click();
+    assert.equal(await inside.locator('#more').innerText(), '1');
+    assert.deepEqual(errors, []);
+  });
+
+  test('a page that cannot be fixed is not called good', async () => {
+    const reply = await ask('Make something hopeless');
+    assert.match(await reply.innerText(), /nothing is not defined/);
+    assert.match(await reply.locator('.tag').innerText(), /Page tested: it (still )?has a problem/);
+    assert.deepEqual(errors, []);
+  });
+
+  test('what a model writes cannot run in the app', async () => {
+    const reply = await ask('Show me markdown');
+    assert.equal(await reply.locator('table td').count(), 4);
+    assert.equal(await reply.locator('script, img, a[href^="javascript"]').count(), 0);
+    assert.doesNotMatch(await page.title(), /hacked/);
+    assert.deepEqual(errors, []);
+  });
+
+  test('chats are kept, and a deleted one can be brought back', async () => {
+    await ask('Remember the milk');
+    await page.reload();
+    await page.waitForSelector('.message');
+    assert.match(await page.locator('.reply').innerText(), /You said: Remember the milk/);
+    await page.locator('.chats li').hover();
+    await page.click('[aria-label="Delete “Remember the milk”"]');
+    await page.waitForSelector('.welcome');
+    assert.equal(await page.locator('.chats li').count(), 0);
+    await page.click('.toast-action');
+    await page.waitForSelector('.message');
+    assert.equal(await page.locator('.message').count(), 2);
+    assert.deepEqual(errors, []);
+  });
+
+  test('an answer can be stopped, and the chat goes on', async () => {
+    await page.fill('#question', 'A slow one');
+    await page.press('#question', 'Enter');
+    await page.waitForFunction(() => /Word 5\./.test(document.querySelector('.reply .prose')?.textContent));
+    await page.click('#stop');
+    await page.waitForSelector('.message:last-child .message-actions');
+    const reply = await ask('Still there?');
+    assert.match(await reply.innerText(), /You said: Still there\?/);
+    assert.deepEqual(errors, []);
+  });
+});

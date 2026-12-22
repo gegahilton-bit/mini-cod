@@ -1,5 +1,6 @@
 // Web pages written by a model: finding them in an answer, opening them safely and trying them out.
 
+import { nodesOf } from './code-check.js';
 import { pageHook } from './page-hook.js';
 import { count, findFences } from './text.js';
 
@@ -135,20 +136,11 @@ function countLines(text, end) {
 export function guardLoops(acorn, code, sourceType, firstLine = 1) {
   const tree = acorn.parse(code, { ecmaVersion: 'latest', sourceType, locations: true });
   const edits = [];
-  const queue = [tree];
-  while (queue.length) {
-    const node = queue.pop();
-    if (LOOPS.has(node.type)) {
-      const guard = `globalThis.__loopGuard?.(${firstLine + node.loc.start.line - 1});`;
-      if (node.body.type === 'BlockStatement') edits.push([node.body.start + 1, guard]);
-      else edits.push([node.body.start, `{${guard}`], [node.body.end, '}']);
-    }
-    for (const key in node) {
-      const value = node[key];
-      if (key === 'loc' || value === null || typeof value !== 'object') continue;
-      if (Array.isArray(value)) queue.push(...value.filter((item) => item && typeof item.type === 'string'));
-      else if (typeof value.type === 'string') queue.push(value);
-    }
+  for (const node of nodesOf(tree)) {
+    if (!LOOPS.has(node.type)) continue;
+    const guard = `globalThis.__loopGuard?.(${firstLine + node.loc.start.line - 1});`;
+    if (node.body.type === 'BlockStatement') edits.push([node.body.start + 1, guard]);
+    else edits.push([node.body.start, `{${guard}`], [node.body.end, '}']);
   }
   edits.sort((a, b) => a[0] - b[0]);
   let result = '';
@@ -194,10 +186,11 @@ export function openPage(parent, prepared, { testing = false, title = 'Page', on
   frame.setAttribute('sandbox', testing ? 'allow-scripts allow-forms' : 'allow-scripts allow-forms allow-modals allow-pointer-lock allow-downloads');
   if (!testing) frame.allow = 'fullscreen *; autoplay *; focus-without-user-activation *';
   frame.src = 'preview.html';
+  let received = 0;
   const receive = (event) => {
     if (event.data?.from !== 'page') return;
     if (event.source === frame.contentWindow) frame.contentWindow.postMessage({ html: prepared.html }, '*');
-    else if (event.source && event.source === frame.contentWindow?.[0]) onEvent(event.data);
+    else if (event.source && event.source === frame.contentWindow?.[0] && received++ < 200) onEvent(tidy(event.data));
   };
   addEventListener('message', receive);
   parent.append(frame);
@@ -213,6 +206,12 @@ export function openPage(parent, prepared, { testing = false, title = 'Page', on
       frame.remove();
     },
   };
+}
+
+/** The page can send whatever it likes, so nothing is taken for granted about what arrives. */
+function tidy(data) {
+  const texts = Object.fromEntries(['type', 'name', 'message', 'url', 'tag', 'use'].map((key) => [key, String(data[key] ?? '').slice(0, 500)]));
+  return { ...data, ...texts, line: Number(data.line) || 0 };
 }
 
 /**
@@ -303,8 +302,8 @@ export function describe(events, prepared, { loaded = true, before, after, tried
     if (file) {
       const kind = /^(script|link)$/.test(tag) || /script|style/.test(use ?? '') ? 'Put its code inside the page.' : 'There are no other files. Draw it with code or CSS, make the sound with code, or leave it out.';
       add({ kind: 'missing', text: `It needs a file that does not exist: ${file}`, hint: kind });
-    } else if (/^https?:/i.test(url)) {
-      outside.add(new URL(url).hostname);
+    } else if (/^https?:/i.test(url) && siteOf(url)) {
+      outside.add(siteOf(url));
       if (tag === 'script' || /script/.test(use ?? '')) lostScript = true;
     }
   }
@@ -345,10 +344,27 @@ export function describe(events, prepared, { loaded = true, before, after, tried
 /** The name of a file the page expected next to itself, or '' for an address elsewhere. */
 function localName(url) {
   const base = new URL('.', globalThis.document?.baseURI ?? 'http://localhost/').href;
-  if (url.startsWith(base)) return decodeURIComponent(url.slice(base.length)) || '';
+  if (url.startsWith(base)) return decode(url.slice(base.length));
   const { origin } = new URL(base);
   if (url.startsWith(`${origin}/`)) return url.slice(origin.length);
   return isLocalFile(url) && !/^(inline|eval|data|blob|wasm-eval|trusted-types)/.test(url) ? url : '';
+}
+
+/** "example.com", or '' when the address makes no sense. */
+export function siteOf(url) {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+}
+
+function decode(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text; // A percent sign that means itself, as in "50%-off.png".
+  }
 }
 
 /** "tried 3 buttons, 1 box and 10 keys" */

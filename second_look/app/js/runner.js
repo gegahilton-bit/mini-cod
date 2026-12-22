@@ -1,5 +1,6 @@
 // Running small pieces of JavaScript for the model, so that sums and counts are worked out, not guessed.
 
+import { computes } from './code-check.js';
 import { loadParser } from './pages.js';
 import { newId } from './text.js';
 
@@ -38,10 +39,11 @@ function tidy(code) {
 }
 
 /**
- * Makes the last expression the result, as a console does, so code that forgets to print still
- * gives an answer. Throws an error with a readable message when the code does not parse.
+ * Returns { runnable, computed }. In `runnable` the last expression is the result, as in a console, so
+ * code that forgets to print still gives an answer. `computed` is false when the code only prints
+ * something fixed. Throws an error with a readable message when the code does not parse.
  */
-export function returnLast(acorn, code) {
+export function prepareCode(acorn, code) {
   let tree;
   try {
     tree = acorn.parse(code, {
@@ -56,32 +58,33 @@ export function returnLast(acorn, code) {
     const line = code.split('\n')[(error.loc?.line ?? 1) - 1]?.trim() ?? '';
     throw new Error(`SyntaxError: ${error.message.replace(/ \(\d+:\d+\)$/, '')}, on line ${error.loc?.line ?? 1}: ${line}`);
   }
+  const computed = computes(tree);
   const last = tree.body.at(-1);
-  if (last?.type !== 'ExpressionStatement' || last.directive === 'use strict') return code;
+  if (last?.type !== 'ExpressionStatement' || last.directive === 'use strict') return { runnable: code, computed };
   const { start, end } = last.expression;
-  return `${code.slice(0, last.start)}return (${code.slice(start, end)}\n);`;
+  return { runnable: `${code.slice(0, last.start)}return (${code.slice(start, end)}\n);`, computed };
 }
 
 export class Runner {
   #frame = null;
   #ready = null;
 
-  /** Resolves to { ok, output, ms }. Only stopping rejects. */
+  /** Resolves to { ok, output, ms, computed }. Only stopping rejects. */
   async run(code, signal) {
     signal?.throwIfAborted();
     const acorn = await loadParser();
-    let prepared = code;
+    let prepared = { runnable: code, computed: true };
     if (acorn) {
       try {
-        prepared = returnLast(acorn, code);
+        prepared = prepareCode(acorn, code);
       } catch (error) {
         return { ok: false, output: error.message, ms: 0 };
       }
     }
     try {
-      const result = await this.#send(prepared, signal);
+      const result = await this.#send(prepared.runnable, signal);
       const output = result.output || (result.ok ? '(The code ran but printed nothing. Print the result with console.log.)' : '');
-      return { ok: result.ok, output, ms: Math.round(result.ms) };
+      return { ok: result.ok, output, ms: Math.round(result.ms), computed: prepared.computed };
     } catch (error) {
       signal?.throwIfAborted();
       this.#close();

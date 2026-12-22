@@ -18,6 +18,7 @@ ${script}
 </script>
 </body>
 </html>`;
+const runs = (code) => [{ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'run_javascript', arguments: { code } } }] } }];
 const fence = (code, lang = 'html') => `\`\`\`${lang}\n${code}\n\`\`\``;
 
 export const PAGES = {
@@ -68,11 +69,13 @@ function reply({ messages, tools }) {
   const system = messages[0].content;
   const asked = messages.findLast((message) => message.role === 'user')?.content ?? '';
   if (system.startsWith('You fix web pages')) return [asked.includes('Hopeless') ? fence(PAGES.hopeless) : fence(PAGES.fixed)];
-  if (last.role === 'tool') return [`The result is ${last.content}.`];
+  if (last.role === 'tool') return [/\bdiffer\b/i.test(asked) ? 'The result is 45.' : `The result is ${last.content}.`];
   if (asked === 'Please write your answer now.') return ['']; // Asked for when the first answer was empty.
-  const word = /\b(sum|markdown|page|broken|hopeless|slow|think|fail|cut|again|memory|empty|echo|picture)\b/i.exec(asked)?.[1].toLowerCase();
+  const word = /\b(sum|guess|differ|markdown|page|broken|hopeless|slow|think|fail|lost|cut|again|memory|empty|echo|picture)\b/i.exec(asked)?.[1].toLowerCase();
   switch (word) {
-    case 'sum': return tools ? [{ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'run_javascript', arguments: { code: 'const a = 86.4 * 1.12 / 3;\nconsole.log(a.toFixed(2))' } } }] } }] : ['About 32.'];
+    case 'sum': return tools ? runs('const a = 86.4 * 1.12 / 3;\nconsole.log(a.toFixed(2))') : ['About 32.'];
+    case 'guess': return runs('console.log("Canberra");');
+    case 'differ': return runs('console.log(6 * 7);');
     case 'markdown': return [MARKDOWN];
     case 'page': return [`Here is the page:\n\n${fence(PAGES.good)}\n\nPress the button to count.`];
     case 'broken': return [`Here you go.\n\n${fence(PAGES.broken)}`];
@@ -81,6 +84,7 @@ function reply({ messages, tools }) {
     case 'think': return [{ message: { role: 'assistant', content: '', thinking: 'First I look at it from one side. ' } }, { message: { role: 'assistant', content: '', thinking: 'Then from the other.' } }, 'Both sides agree.'];
     case 'fail': return [{ status: 500, error: 'the model runner has crashed' }];
     case 'memory': return [{ status: 500, error: 'model requires more system memory (9.9 GiB) than is available (3.1 GiB)' }];
+    case 'lost': return ['The first half of the answer, ', { drop: true }];
     case 'cut': return ['This stops in the middle of', { end: 'length' }];
     case 'again': return Array.from({ length: 500 }, () => 'over and over ');
     case 'empty': return [''];
@@ -131,6 +135,7 @@ export async function startFakeOllama({ port = 0, delay = 3, models = ['fake:4b'
     response.setHeader('Content-Type', 'application/x-ndjson');
     let end = 'stop';
     for (const turn of turns) {
+      if (turn.drop) return response.destroy();
       if (turn.end) end = turn.end;
       else if (typeof turn !== 'string') line(turn);
       else {

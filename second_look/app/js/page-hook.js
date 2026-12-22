@@ -136,12 +136,77 @@ export function pageHook({ testing, limit }) {
     if (!link || event.defaultPrevented) return;
     const href = link.getAttribute('href').trim();
     if (/^javascript:/i.test(href)) return;
+    if (link.hasAttribute('download') && /^(blob|data):/i.test(href)) return; // A file made by the page itself.
     event.preventDefault();
-    if (!href.startsWith('#')) tell('link', { url: href.slice(0, 500) });
-    else if (href === '#' || href === '#top') scrollTo({ top: 0, behavior: 'smooth' });
-    else document.getElementById(decodeURIComponent(href.slice(1)))?.scrollIntoView({ behavior: 'smooth' });
+    if (href.startsWith('#')) jump(href);
+    else tell('link', { url: href.slice(0, 500) });
   });
   addEventListener('submit', (event) => event.preventDefault());
+
+  // New windows are not allowed in here either. The page gets one that nobody sees, so that its code goes on.
+  window.open = (url = '') => {
+    tell('link', { url: String(url).slice(0, 500) });
+    const nothing = () => {};
+    const inside = document.implementation.createHTMLDocument('');
+    for (const name of ['open', 'write', 'writeln', 'close']) inside[name] = nothing;
+    return { closed: false, location: {}, document: inside, close: nothing, focus: nothing, print: nothing, postMessage: nothing, addEventListener: nothing };
+  };
+
+  // In some browsers, going back in here would move the app itself, and a sandboxed page may not
+  // change its address. So the page gets a history of its own, with a state and a #section per visit.
+  const address = location.href.split('#')[0];
+  const sectionOf = (url) => new URL(url, 'http://page/').hash;
+  const visits = [{ state: null, hash: location.hash }];
+  let visit = 0;
+  const own = []; // Sections the page was moved to by the code below.
+  const jump = (hash) => location.replace(address + (hash || '#')); // Leaves nothing in the app's history.
+  const settle = () => {
+    const { hash } = visits[visit];
+    if (hash === location.hash) return;
+    own.push(hash);
+    jump(hash);
+  };
+  const visitOf = (state, url) => ({ state: structuredClone(state), hash: sectionOf(url ?? location.hash) });
+  const go = (steps) => wait(() => {
+    const next = visits[visit + steps];
+    if (!next) return;
+    visit += steps;
+    const before = location.hash;
+    settle();
+    dispatchEvent(new PopStateEvent('popstate', { state: next.state }));
+    if (next.hash !== before) dispatchEvent(new HashChangeEvent('hashchange', { oldURL: address + before, newURL: address + next.hash }));
+  }, 0);
+  for (const type of ['popstate', 'hashchange']) {
+    addEventListener(type, (event) => {
+      if (!event.isTrusted) return;
+      if (type === 'popstate') {
+        if (own.length) event.stopImmediatePropagation();
+        return;
+      }
+      const hash = sectionOf(event.newURL.slice(address.length));
+      const at = own.indexOf(hash);
+      if (at < 0) {
+        visits.splice(++visit, Infinity, { state: null, hash });
+      } else {
+        own.splice(0, at + 1);
+        event.stopImmediatePropagation();
+      }
+    }, true);
+  }
+  Object.defineProperty(history, 'state', { configurable: true, get: () => visits[visit].state });
+  Object.defineProperty(history, 'length', { configurable: true, get: () => visits.length });
+  history.pushState = (state, title, url) => {
+    const next = visitOf(state, url); // Fails for things that cannot be copied, as it should.
+    visits.splice(++visit, Infinity, next);
+    settle();
+  };
+  history.replaceState = (state, title, url) => {
+    visits[visit] = visitOf(state, url);
+    settle();
+  };
+  history.go = (steps = 0) => (steps ? go(Number(steps)) : location.reload());
+  history.back = () => go(-1);
+  history.forward = () => go(1);
 
   addEventListener('load', () => tell('loaded'));
   if (!testing) return;
@@ -152,7 +217,6 @@ export function pageHook({ testing, limit }) {
   window.confirm = () => true;
   window.prompt = (question, value) => value ?? 'test';
   window.print = () => {};
-  window.open = () => null;
 
   const contexts = new WeakMap();
   const getContext = HTMLCanvasElement.prototype.getContext;

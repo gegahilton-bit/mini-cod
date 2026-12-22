@@ -3,7 +3,7 @@
 import { listOf } from './check.js';
 import { pageTitle, savePage, showCode } from './code-block.js';
 import { h, icon, iconButton, toast } from './dom.js';
-import { describe, loadParser, openPage, preparePage } from './pages.js';
+import { describe, loadParser, openPage, preparePage, siteOf } from './pages.js';
 
 const LOOP_LIMIT = 8000; // Longer than in a test: here someone is watching.
 
@@ -96,8 +96,10 @@ export class PagePanel {
   }
 
   #offerLink(url) {
-    if (!/^https?:\/\//i.test(url)) return toast('That link leads to another file, and this page is on its own.');
-    toast(`This link leads to ${new URL(url).hostname}.`, { label: 'Open in a new tab', run: () => window.open(url, '_blank', 'noopener,noreferrer') });
+    if (!url || url === 'about:blank') return toast('New windows open once the page is saved and opened on its own.');
+    if (/^(mailto|tel|sms):/i.test(url)) return toast('That link works once the page is saved and opened on its own.');
+    if (!/^https?:\/\//i.test(url) || !siteOf(url)) return toast('That link leads to another file, and this page is on its own.');
+    toast(`This link leads to ${siteOf(url)}.`, { label: 'Open in a new tab', run: () => window.open(url, '_blank', 'noopener,noreferrer') });
   }
 
   #explain(prepared) {

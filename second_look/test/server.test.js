@@ -47,7 +47,9 @@ test('serves the app with the right types', async () => {
   assert.match(home.body, /Second Look/);
   assert.match((await get('/js/text.js')).headers['content-type'], /javascript/);
   assert.equal((await get('/js/text.js', { method: 'HEAD' })).body, '');
-  assert.ok(JSON.parse((await get('/system')).body).memoryGB > 0);
+  const computer = JSON.parse((await get('/system')).body);
+  assert.ok(computer.memoryGB > 0);
+  assert.equal(typeof computer.appleChip, 'boolean');
 });
 
 test('stays inside its folder', async () => {

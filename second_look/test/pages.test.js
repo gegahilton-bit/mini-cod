@@ -129,6 +129,17 @@ test('what the sandbox blocks is not blamed on the page', () => {
   assert.equal(report.unsure, true);
 });
 
+test('addresses that make no sense do not stop the test', () => {
+  const prepared = preparePage(page, { acorn });
+  const report = describe([
+    { type: 'missing', url: 'http://localhost/50%-off.png', tag: 'img' },
+    { type: 'missing', url: 'http://[bad', tag: 'img' },
+    { type: 'blocked', url: 'https://', use: 'img-src' },
+  ], prepared, {});
+  assert.deepEqual(report.problems.map((p) => p.text), ['It needs a file that does not exist: 50%-off.png']);
+  assert.deepEqual(report.outside, []);
+});
+
 test('blank pages count only when nothing else explains them', () => {
   const prepared = preparePage('<!doctype html><body></body>', { acorn });
   const blank = { before: { blank: true }, after: { blank: true } };
