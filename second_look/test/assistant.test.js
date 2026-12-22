@@ -421,7 +421,24 @@ test('a repair that goes on and on is cut short, and what is complete by then st
   const engine = { async *chat() { yield* answers.shift(); } };
   const reply = await ask(engine, { test: tester({ BAD: report('TypeError: a') }) });
   assert.deepEqual([reply.check.state, answers.length], ['fixed', 0]);
-  assert.ok(written < 200, `${written} sentences`);
+  assert.ok(written < 300, `${written} sentences`);
+
+  // Changed lines and functions never take as much as the page itself, but a whole page has to fit.
+  const long = page(`BAD\n${'<p>One of many lines.</p>\n'.repeat(600)}`);
+  const lengths = [];
+  const lost = {
+    async *chat() {
+      if (lengths.push(0) === 1) return yield text(block(long));
+      for (let n = 0; n < 5000; n++) {
+        const piece = `Or line ${n} may be the one. `;
+        lengths[lengths.length - 1] += piece.length;
+        yield text(piece);
+      }
+    },
+  };
+  assert.equal((await ask(lost, { test: tester({ BAD: report('TypeError: a') }) })).check.state, 'failed');
+  const [, lines, functions, whole] = lengths.map((length) => length / long.length);
+  assert.ok(lines < 1 && functions < 1 && whole > 1.5 && whole < 2, String(lengths));
 });
 
 test('a big page is repaired without writing all of it, and one that is too big is reported', async () => {

@@ -371,7 +371,7 @@ async function repair({ html, report }, { engine, model, think, context, request
     return '';
   }
   // A model that loses its way would go on until its memory is full. On a slow computer that can take an hour.
-  const enough = html.length * 1.5 + 4000;
+  const enough = wish.form === 'page' ? html.length * 1.5 + 4000 : html.length * 0.5 + 6000;
   const scratch = { parts: [] };
   const turn = await listen({
     engine, model, messages: wish.messages, tools: [], think, context, room: wish.room, enough, signal, pause, into: scratch,
