@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { ThinkSplitter, count, estimateTokens, findFences, formatDuration, formatSize, isStuck, makeTitle, newId } from '../app/js/text.js';
+
+const split = (text, size) => {
+  const splitter = new ThinkSplitter();
+  const total = { thinking: '', text: '' };
+  const add = (part) => {
+    total.thinking += part.thinking;
+    total.text += part.text;
+  };
+  for (let at = 0; at < text.length; at += size) add(splitter.push(text.slice(at, at + size)));
+  add(splitter.end());
+  return total;
+};
+
+test('reasoning tags are separated at any chunk size', () => {
+  const cases = [
+    ['<think>a < b</think>\n\nYes.', { thinking: 'a < b', text: 'Yes.' }],
+    ['  <think></think>Hi', { thinking: '', text: 'Hi' }],
+    ['Hello <think>not at the start</think>', { thinking: '', text: 'Hello <think>not at the start</think>' }],
+    ['<think>never closed </thi', { thinking: 'never closed </thi', text: '' }],
+    ['<thin', { thinking: '', text: '<thin' }],
+    ['<b>bold</b>', { thinking: '', text: '<b>bold</b>' }],
+    ['', { thinking: '', text: '' }],
+  ];
+  for (const [text, expected] of cases) {
+    for (let size = 1; size <= 9; size++) assert.deepEqual(split(text, size), expected, `${text} / ${size}`);
+  }
+});
+
+test('stuck replies are recognised', () => {
+  assert.equal(isStuck('The answer is 4. '.repeat(300)), true);
+  assert.equal(isStuck('intro '.repeat(3) + 'ha'.repeat(1500)), true);
+  assert.equal(isStuck('7'.repeat(3000)), true);
+  assert.equal(isStuck(Array.from({ length: 3000 }, (_, i) => (i * 7919 + (i >> 3)) % 10).join('')), true);
+});
+
+test('ordinary long replies are not called stuck', () => {
+  const list = Array.from({ length: 400 }, (_, i) => `${i + 1}. Item number ${i + 1}`).join('\n');
+  const map = Array.from({ length: 30 }, (_, i) => `  [1,0,0,0,0,0,0,0,0,${i % 3},0,0,0,0,0,1],`).join('\n');
+  assert.equal(isStuck(list), false);
+  assert.equal(isStuck(map.repeat(4)), false);
+  assert.equal(isStuck('short '.repeat(20)), false);
+  assert.equal(isStuck('-'.repeat(2000)), false);
+});
+
+test('fenced code is found with its position', () => {
+  const text = 'Hi\n```html\n<p>\n</p>\n```\nbye\n~~~js title=x\na```b\n~~~';
+  const [html, js] = findFences(text);
+  assert.equal(html.lang, 'html');
+  assert.equal(html.code, '<p>\n</p>');
+  assert.equal(text.slice(html.start, html.end), '```html\n<p>\n</p>\n```');
+  assert.equal(text.slice(html.codeStart, html.codeEnd), '<p>\n</p>\n');
+  assert.equal(js.lang, 'js');
+  assert.equal(js.code, 'a```b');
+  assert.equal(js.end, text.length);
+});
+
+test('fences: unfinished, longer, indented and empty', () => {
+  const [open] = findFences('```js\nlet a = 1;');
+  assert.deepEqual([open.closed, open.code], [false, 'let a = 1;']);
+  const [outer, ...rest] = findFences('````md\n```js\nx\n```\n````');
+  assert.equal(rest.length, 0);
+  assert.equal(outer.code, '```js\nx\n```');
+  const [inList] = findFences('1. Do this:\n   ```py\n   if x:\n       y()\n   ```');
+  assert.equal(inList.code, 'if x:\n    y()');
+  assert.equal(findFences('```\n```')[0].code, '');
+  assert.equal(findFences('```').length, 1);
+  assert.equal(findFences('Use ```inline``` code').length, 0);
+});
+
+test('titles are short and readable', () => {
+  assert.equal(makeTitle('  # Make a snake game  \nwith colours'), 'Make a snake game');
+  assert.equal(makeTitle('```js\nx\n```'), 'New chat');
+  assert.equal(makeTitle('```js\nx\n```\nWhat does this do?'), 'What does this do?');
+  assert.equal(makeTitle('Explain the difference between a virus and a bacterium, please'), 'Explain the difference between a virus and a…');
+  assert.equal(makeTitle('👩‍🚀'.repeat(3)), '👩‍🚀👩‍🚀👩‍🚀');
+  assert.ok([...makeTitle('x'.repeat(200))].length <= 49);
+});
+
+test('small helpers', () => {
+  assert.equal(formatSize(3413361621), '3.4 GB');
+  assert.equal(formatSize(14e9), '14 GB');
+  assert.equal(formatSize(420e6), '420 MB');
+  assert.equal(formatSize(undefined), '');
+  assert.equal(formatDuration(0.2), '1 second');
+  assert.equal(formatDuration(125), '2 min 5 s');
+  assert.equal(formatDuration(120), '2 min');
+  assert.equal(count(1, 'button'), '1 button');
+  assert.equal(count(2, 'box', 'boxes'), '2 boxes');
+  assert.equal(estimateTokens(''), 0);
+  const ids = Array.from({ length: 500 }, newId);
+  assert.equal(new Set(ids).size, 500);
+});

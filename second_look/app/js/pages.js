@@ -1,0 +1,355 @@
+// Web pages written by a model: finding them in an answer, opening them safely and trying them out.
+
+import { pageHook } from './page-hook.js';
+import { count, findFences } from './text.js';
+
+// ---------------------------------------------------------------- finding pages
+
+const IS_PAGE = /<!doctype\s+html|<html[\s>]|<body[\s>]/i;
+
+/** True for a code block that holds a whole web page, going by its language and its code. */
+export function isPage(lang, code) {
+  return /^(html?|xhtml|xml|)$/.test(lang) && IS_PAGE.test(code);
+}
+
+/**
+ * The last complete web page in an answer, or null.
+ * If the answer has the page, its styles and its scripts in separate blocks, they are put together.
+ */
+export function findPage(answer) {
+  const fences = findFences(answer);
+  const whole = (fence) => fence.closed || /<\/html>\s*$/i.test(fence.code);
+  const fence = fences.findLast((item) => isPage(item.lang, item.code) && whole(item));
+  if (!fence) return null;
+  const html = joinFiles(fence.code, fences.filter((item) => item.closed));
+  return { html, fence, joined: html !== fence.code };
+}
+
+function joinFiles(html, fences) {
+  const code = (pattern) => fences.filter((fence) => pattern.test(fence.lang)).map((fence) => fence.code).join('\n');
+  let styles = code(/^css$/);
+  let scripts = code(/^(js|javascript|mjs)$/);
+  if (styles) {
+    html = html.replace(/<link\b[^>]*>/gi, (tag) => {
+      if (!/\brel\s*=\s*["']?stylesheet/i.test(tag) || !isLocalFile(attribute(tag, 'href'))) return tag;
+      const block = styles && `<style>\n${styles}\n</style>`;
+      styles = '';
+      return block;
+    });
+  }
+  if (scripts) {
+    let last = '';
+    html = html.replace(/<script\b([^>]*)>\s*<\/script\s*>/gi, (tag) => {
+      if (!isLocalFile(attribute(tag, 'src'))) return tag;
+      if (!scripts) return '';
+      const kind = /\btype\s*=\s*["']?module/i.test(tag) ? ' type="module"' : '';
+      const block = `<script${kind}>\n${scripts.replace(/<\/script/gi, '<\\/script')}\n</script>`;
+      scripts = '';
+      if (!/\sdefer\b/i.test(tag)) return block;
+      last = block; // A deferred file runs once the page is there. Code inside the page cannot be deferred.
+      return '';
+    });
+    if (last) {
+      const at = html.search(/<\/body\s*>(?![\s\S]*<\/body\s*>)/i);
+      html = at < 0 ? `${html}\n${last}` : `${html.slice(0, at)}${last}\n${html.slice(at)}`;
+    }
+  }
+  return html;
+}
+
+function attribute(tag, name) {
+  const found = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag);
+  return found ? (found[1] ?? found[2] ?? found[3]).trim() : '';
+}
+
+function isLocalFile(url) {
+  return Boolean(url) && !/^([a-z][a-z\d+.-]*:|\/\/|#)/i.test(url);
+}
+
+/** Models sometimes write a page without marking it as code. This marks it. */
+export function fenceLoosePage(answer) {
+  const at = answer.search(/^[ \t]*(<!doctype\s+html|<html[\s>])/im);
+  if (at < 0 || findFences(answer).some((fence) => at >= fence.start && at < fence.end)) return answer;
+  const close = answer.toLowerCase().lastIndexOf('</html>');
+  const end = close > at ? close + '</html>'.length : answer.length;
+  const closing = close > at ? '\n```' : '';
+  return `${answer.slice(0, at)}\`\`\`html\n${answer.slice(at, end)}${closing}${answer.slice(end)}`;
+}
+
+/** Swaps the code inside a fence for a new version. */
+export function replaceFence(answer, fence, code) {
+  const mark = '`'.repeat(Math.max(3, longestRun(code, '`') + 1));
+  return `${answer.slice(0, fence.start)}${mark}html\n${code.replace(/\s+$/, '')}\n${mark}${answer.slice(fence.end)}`;
+}
+
+function longestRun(text, character) {
+  let longest = 0;
+  let run = 0;
+  for (const c of text) {
+    run = c === character ? run + 1 : 0;
+    if (run > longest) longest = run;
+  }
+  return longest;
+}
+
+// ---------------------------------------------------------------- preparing a page
+
+const LOOPS = new Set(['WhileStatement', 'DoWhileStatement', 'ForStatement', 'ForInStatement', 'ForOfStatement']);
+const REST_OF_TAG = `(?=[\\s>])(?:"[^"]*"|'[^']*'|[^'">])*>`;
+const SCRIPT = new RegExp(`<!--[\\s\\S]*?-->|(<script${REST_OF_TAG})([\\s\\S]*?)(</script\\s*>)`, 'gi');
+
+/**
+ * Adds the reporting code and a guard in every loop. `acorn` is the JavaScript parser.
+ * Without it, or when a script does not parse, that script is left as it is.
+ */
+export function preparePage(html, { testing = false, limit = 2500, acorn = null, base = '' } = {}) {
+  const guarded = html.replace(SCRIPT, (whole, open, code, close, offset) => {
+    if (!acorn || open === undefined || attribute(open, 'src')) return whole;
+    const type = attribute(open, 'type').toLowerCase();
+    if (type && type !== 'module' && !/^(text|application)\/(x-)?(java|ecma)script$/.test(type)) return whole;
+    try {
+      const firstLine = countLines(html, offset + open.length);
+      return open + guardLoops(acorn, code, type === 'module' ? 'module' : 'script', firstLine) + close;
+    } catch {
+      return whole;
+    }
+  });
+  const hook = `<base href="${base}"><script>(${pageHook})(${JSON.stringify({ testing, limit })})</script>`;
+  const at = findStart(guarded);
+  const added = hook.split('\n').length - 1;
+  const start = countLines(guarded, at);
+  return {
+    html: guarded.slice(0, at) + hook + guarded.slice(at),
+    source: html,
+    /** Turns a line number reported by the browser into one of the page as it was written. */
+    sourceLine: (line) => (line < start ? line : line - added >= start ? line - added : 0),
+  };
+}
+
+function countLines(text, end) {
+  let lines = 1;
+  for (let at = text.indexOf('\n'); at >= 0 && at < end; at = text.indexOf('\n', at + 1)) lines++;
+  return lines;
+}
+
+export function guardLoops(acorn, code, sourceType, firstLine = 1) {
+  const tree = acorn.parse(code, { ecmaVersion: 'latest', sourceType, locations: true });
+  const edits = [];
+  const queue = [tree];
+  while (queue.length) {
+    const node = queue.pop();
+    if (LOOPS.has(node.type)) {
+      const guard = `globalThis.__loopGuard?.(${firstLine + node.loc.start.line - 1});`;
+      if (node.body.type === 'BlockStatement') edits.push([node.body.start + 1, guard]);
+      else edits.push([node.body.start, `{${guard}`], [node.body.end, '}']);
+    }
+    for (const key in node) {
+      const value = node[key];
+      if (key === 'loc' || value === null || typeof value !== 'object') continue;
+      if (Array.isArray(value)) queue.push(...value.filter((item) => item && typeof item.type === 'string'));
+      else if (typeof value.type === 'string') queue.push(value);
+    }
+  }
+  edits.sort((a, b) => a[0] - b[0]);
+  let result = '';
+  let at = 0;
+  for (const [position, text] of edits) {
+    result += code.slice(at, position) + text;
+    at = position;
+  }
+  return result + code.slice(at);
+}
+
+/** Where the hook goes: ahead of everything the page runs, but after its doctype, which must stay first. */
+function findStart(html) {
+  for (const tag of ['<head', '<html', '<!doctype']) {
+    const pattern = new RegExp(`${SCRIPT.source}|(${tag}${REST_OF_TAG})`, 'gi');
+    for (const found of html.matchAll(pattern)) {
+      if (found[4]) return found.index + found[0].length;
+    }
+  }
+  return 0;
+}
+
+let parser;
+
+/** The parser is large, so it is loaded the first time a page is opened. */
+export async function loadParser() {
+  parser ??= import('../vendor/acorn.js').catch(() => {
+    parser = undefined;
+    return null;
+  });
+  return parser;
+}
+
+// ---------------------------------------------------------------- opening a page
+
+/**
+ * Opens a prepared page in a sandboxed frame inside `parent`.
+ * `onEvent` receives everything the page reports.
+ */
+export function openPage(parent, prepared, { testing = false, title = 'Page', onEvent = () => {} } = {}) {
+  const frame = document.createElement('iframe');
+  frame.title = title;
+  frame.setAttribute('sandbox', testing ? 'allow-scripts allow-forms' : 'allow-scripts allow-forms allow-modals allow-pointer-lock allow-downloads');
+  if (!testing) frame.allow = 'fullscreen *; autoplay *';
+  frame.src = 'preview.html';
+  const receive = (event) => {
+    if (event.data?.from !== 'page') return;
+    if (event.source === frame.contentWindow) frame.contentWindow.postMessage({ html: prepared.html }, '*');
+    else if (event.source && event.source === frame.contentWindow?.[0]) onEvent(event.data);
+  };
+  addEventListener('message', receive);
+  parent.append(frame);
+  return {
+    frame,
+    send: (message) => frame.contentWindow?.[0]?.postMessage(message, '*'),
+    close() {
+      removeEventListener('message', receive);
+      frame.remove();
+    },
+  };
+}
+
+/**
+ * Opens a page out of sight, uses it for a few seconds and reports what went wrong.
+ * It shows that a page runs without errors, not that it does what was asked for.
+ */
+export async function testPage(html, { signal, parent = document.body } = {}) {
+  signal?.throwIfAborted();
+  const prepared = preparePage(html, { testing: true, acorn: await loadParser(), base: document.baseURI });
+  const events = [];
+  const waiting = new Map();
+  let hidden = document.hidden;
+  const noteHidden = () => { hidden ||= document.hidden; };
+
+  const box = document.createElement('div');
+  box.className = 'page-test';
+  box.inert = true; // Keeps the page from taking the keyboard away from someone who is typing.
+  box.setAttribute('aria-hidden', 'true');
+  parent.append(box);
+  const page = openPage(box, prepared, {
+    testing: true,
+    title: 'Page test',
+    onEvent(event) {
+      events.push(event);
+      waiting.get(event.type)?.(event);
+    },
+  });
+  document.addEventListener('visibilitychange', noteHidden);
+
+  let stop;
+  const stopped = new Promise((resolve, reject) => {
+    stop = () => reject(signal.reason);
+    signal?.addEventListener('abort', stop, { once: true });
+  });
+  stopped.catch(() => {});
+  const within = (ms, promise = new Promise(() => {})) => {
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, ms, null); });
+    return Promise.race([promise, late, stopped]).finally(() => clearTimeout(timer));
+  };
+  const reply = (type, ms) => within(ms, new Promise((resolve) => waiting.set(type, resolve)));
+
+  try {
+    const loaded = await reply('loaded', 8000);
+    await within(700);
+    page.send({ do: 'look' });
+    const before = await reply('looked', 4000);
+    page.send({ do: 'try' });
+    const tried = await reply('tried', 9000);
+    await within(400);
+    page.send({ do: 'look' });
+    const after = await reply('looked', 4000);
+    return describe(events, prepared, { loaded: Boolean(loaded), before, after, tried, hidden });
+  } finally {
+    signal?.removeEventListener('abort', stop);
+    document.removeEventListener('visibilitychange', noteHidden);
+    page.close();
+    box.remove();
+  }
+}
+
+// ---------------------------------------------------------------- explaining what happened
+
+/** Refusals that come from the sandbox or from having no real click, not from a mistake in the page. */
+const NOT_THE_PAGE = /pointer ?lock|fullscreen|full screen|ResizeObserver loop|play\(\)|user (gesture|activation|interact)|not allowed by the user agent|sandbox|insecure|permission|denied|Script error|(getUserMedia|enumerateDevices|serviceWorker|register|digest|subtle|requestAdapter|share)\b/i;
+const NO_NETWORK = /failed to fetch|networkerror|load failed|network request|Failed to (load|construct)|importing a module|dynamically imported module|error loading dynamically/i;
+
+/**
+ * Turns raw events into problems to fix and notes about what could not be tested.
+ * Each problem has `text` for people and `hint`, an extra line for the model that repairs it.
+ */
+export function describe(events, prepared, { loaded = true, before, after, tried, hidden = false } = {}) {
+  const problems = [];
+  const outside = new Set();
+  const add = (problem) => {
+    if (!problems.some((known) => known.text === problem.text)) problems.push(problem);
+  };
+  const lines = prepared.source.split('\n');
+  const at = (line) => {
+    const code = (lines[line - 1] ?? '').trim();
+    return code ? { line, code: code.length > 160 ? `${code.slice(0, 160)}…` : code } : {};
+  };
+
+  let lostScript = false;
+  for (const { type, url, tag, use } of events) {
+    if (type !== 'missing' && type !== 'blocked') continue;
+    const file = localName(url);
+    if (file) {
+      const kind = /^(script|link)$/.test(tag) || /script|style/.test(use ?? '') ? 'Put its code inside the page.' : 'There are no other files. Draw it with code or CSS, make the sound with code, or leave it out.';
+      add({ kind: 'missing', text: `It needs a file that does not exist: ${file}`, hint: kind });
+    } else if (/^https?:/i.test(url)) {
+      outside.add(new URL(url).hostname);
+      if (tag === 'script' || /script/.test(use ?? '')) lostScript = true;
+    }
+  }
+
+  for (const { type, line } of events) {
+    if (type !== 'stuck') continue;
+    add({ kind: 'stuck', text: 'A loop never ends, which would freeze the page', ...at(line), hint: 'Make sure this loop always finishes, or move its work into requestAnimationFrame.' });
+  }
+
+  for (const { type, name, message, line } of events) {
+    if (type !== 'error') continue;
+    if (/^(NotAllowedError|SecurityError|AbortError|NotSupportedError)$/.test(name) || NOT_THE_PAGE.test(message)) continue;
+    if (outside.size && NO_NETWORK.test(message)) continue;
+    // With a library missing, errors about it say nothing about the page itself.
+    if (lostScript && /is not defined|undefined|null|Can't find variable/i.test(message)) continue;
+    const unreadable = /^SyntaxError/.test(message) && !/JSON/.test(message);
+    const hint = unreadable ? 'The browser ignores the whole script because of this.' : '';
+    add({ kind: 'error', text: message, ...at(prepared.sourceLine(line)), hint });
+  }
+
+  // Only worth saying when nothing above explains it. A hidden tab does not draw at all.
+  if (!problems.length && !outside.size && !hidden && loaded) {
+    if (before?.blank && after?.blank) {
+      add({ kind: 'blank', text: 'The page is blank: nothing can be seen on it', hint: 'Make the page show its content as soon as it opens.' });
+    } else if (before?.emptyCanvas && after?.emptyCanvas) {
+      add({ kind: 'blank', text: 'Nothing is ever drawn on the canvas', hint: 'Check that the drawing code runs, has a size to draw in, and uses colours that can be seen.' });
+    }
+  }
+
+  return {
+    problems: problems.slice(0, 6),
+    outside: [...outside],
+    unsure: lostScript,
+    tried: tried ? { buttons: tried.buttons, fields: tried.fields, keys: tried.keys } : { buttons: 0, fields: 0, keys: 0 },
+  };
+}
+
+/** The name of a file the page expected next to itself, or '' for an address elsewhere. */
+function localName(url) {
+  const base = new URL('.', globalThis.document?.baseURI ?? 'http://localhost/').href;
+  if (url.startsWith(base)) return decodeURIComponent(url.slice(base.length)) || '';
+  const { origin } = new URL(base);
+  if (url.startsWith(`${origin}/`)) return url.slice(origin.length);
+  return isLocalFile(url) && !/^(inline|eval|data|blob|wasm-eval|trusted-types)/.test(url) ? url : '';
+}
+
+/** "tried 3 buttons, 1 box and 10 keys" */
+export function describeTried({ buttons, fields, keys }) {
+  const parts = [buttons && count(buttons, 'button'), fields && count(fields, 'box', 'boxes'), keys && count(keys, 'key')].filter(Boolean);
+  if (!parts.length) return '';
+  return `tried ${parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]}`;
+}

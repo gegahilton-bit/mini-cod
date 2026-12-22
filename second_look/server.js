@@ -1,0 +1,67 @@
+// Serves the app to the browser on this computer. It needs nothing but Node.
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import http from 'node:http';
+import { totalmem } from 'node:os';
+import path from 'node:path';
+import { pipeline } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+
+const PORT = Number(process.env.PORT) || 8642;
+const HOST = process.env.HOST || '127.0.0.1';
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'app');
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+const server = http.createServer(async (request, response) => {
+  const send = (status, text, headers = {}) => {
+    response.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', ...headers }).end(text);
+  };
+  if (request.method !== 'GET' && request.method !== 'HEAD') return send(405, 'Only GET is supported');
+
+  // Browsers keep chats per address, so 127.0.0.1 and localhost would each have their own.
+  const host = request.headers.host ?? '';
+  if (host.startsWith('127.0.0.1')) return send(302, '', { Location: `http://localhost:${PORT}${request.url}` });
+
+  let name;
+  try {
+    name = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+  } catch {
+    return send(400, 'Bad address');
+  }
+  // The app uses this to suggest a model that fits. A browser can only guess.
+  if (name === '/system') {
+    return send(200, JSON.stringify({ memoryGB: Math.round(totalmem() / 2 ** 30) }), { 'Content-Type': 'application/json' });
+  }
+
+  const file = path.join(ROOT, name.endsWith('/') ? `${name}index.html` : name);
+  const info = file.startsWith(ROOT + path.sep) && !name.includes('\0') && (await stat(file).catch(() => null));
+  if (!info || !info.isFile()) return send(404, 'Not found');
+  response.writeHead(200, {
+    'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream',
+    'Content-Length': info.size,
+    'Cache-Control': 'no-cache',
+    'Content-Security-Policy': "frame-ancestors 'self'",
+    'X-Content-Type-Options': 'nosniff',
+  });
+  if (request.method === 'HEAD') return response.end();
+  pipeline(createReadStream(file), response, () => {});
+});
+
+server.on('error', (error) => {
+  if (error.code !== 'EADDRINUSE') throw error;
+  console.error(`Port ${PORT} is already in use. If Second Look is already running, open http://localhost:${PORT}`);
+  console.error('To use a different port, set the PORT environment variable. Each port keeps its own chats.');
+  process.exit(1);
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`Second Look is running. Open http://localhost:${PORT}`);
+  console.log('Press Ctrl+C to stop it.');
+});

@@ -1,0 +1,322 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as acorn from '../app/vendor/acorn.js';
+import { answer, newReply, systemPrompt, textOf } from '../app/js/assistant.js';
+import { fitMessages } from '../app/js/context.js';
+import { EngineError } from '../app/js/engines.js';
+import { codeFrom, returnLast } from '../app/js/runner.js';
+
+const model = { id: 'm', name: 'm', tools: true, thinks: true };
+const text = (value) => ({ type: 'text', text: value });
+const thinking = (value) => ({ type: 'thinking', text: value });
+const call = (code, name = 'run_javascript') => ({ type: 'tool', id: `c${code}`, name, args: { code } });
+const end = (reason = 'stop') => ({ type: 'end', reason, tokens: 1, seconds: 1 });
+
+/** Plays back one scripted turn per request. A turn can also be an error or a function. */
+function script(...turns) {
+  const requests = [];
+  return {
+    requests,
+    async *chat(request) {
+      requests.push(request);
+      let turn = turns[requests.length - 1];
+      if (typeof turn === 'function') turn = turn(request);
+      if (turn instanceof Error) throw turn;
+      assert.ok(turn, `unexpected request ${requests.length}: ${JSON.stringify(request.messages.at(-1))}`);
+      for (const event of turn) {
+        request.signal?.throwIfAborted();
+        yield event;
+      }
+      if (turn.at(-1)?.type !== 'end') yield end();
+    },
+  };
+}
+
+const ask = async (engine, options = {}) => {
+  const reply = newReply(model);
+  const history = [{ role: 'user', text: options.question ?? 'Hi' }];
+  await answer({ engine, model, think: false, history, instructions: '', context: 16384, reply, ...options });
+  return reply;
+};
+const kinds = (reply) => reply.parts.map((part) => part.type).join();
+
+test('a plain answer', async () => {
+  const engine = script([thinking('\n'), text('\n\n'), thinking('Hm.'), text('Hel'), text('lo!')]);
+  const reply = await ask(engine, { think: true });
+  assert.equal(reply.status, 'done');
+  assert.equal(kinds(reply), 'thinking,text');
+  assert.equal(textOf(reply), 'Hello!');
+  assert.equal(engine.requests[0].tools.length, 0, 'no runner, no tool');
+  assert.deepEqual(engine.requests[0].messages.map((m) => m.role), ['system', 'user']);
+});
+
+test('code is run and its result is given to the model', async () => {
+  const engine = script([thinking('sum'), call('1+1')], [text('It is 2.')]);
+  const ran = [];
+  const reply = await ask(engine, { run: async (code) => { ran.push(code); return { ok: true, output: '2', ms: 1 }; } });
+  assert.deepEqual(ran, ['1+1']);
+  assert.equal(kinds(reply), 'thinking,code,text');
+  assert.deepEqual({ ...reply.parts[1] }, { type: 'code', code: '1+1', output: '2', ok: true, ms: 1 });
+  assert.deepEqual(engine.requests[1].messages.slice(2), [
+    { role: 'assistant', text: '', thinking: 'sum', calls: [call('1+1')] },
+    { role: 'tool', name: 'run_javascript', callId: 'c1+1', text: '2' },
+  ]);
+});
+
+test('pictures only go to a model that can see them', async () => {
+  const history = [{ role: 'user', text: 'What is this?', images: ['data:image/jpeg;base64,QUJD'], files: [{ name: 'a.txt', text: 'Tea' }] }];
+  const sees = script([text('A cat')]);
+  await ask(sees, { history, model: { ...model, sees: true } });
+  assert.deepEqual(sees.requests[0].messages[1].images, ['data:image/jpeg;base64,QUJD']);
+  assert.equal(sees.requests[0].messages[1].text, 'File: a.txt\n````\nTea\n````\n\nWhat is this?');
+
+  const blind = script([text('I cannot see it')]);
+  await ask(blind, { history, model: { ...model, sees: false } });
+  assert.deepEqual(blind.requests[0].messages[1].images, []);
+  assert.match(blind.requests[0].messages[1].text, /What is this\?\n\n\(A picture was attached here, but you cannot see pictures\./);
+});
+
+test('repeated, unknown, empty and endless calls all lead to an answer', async () => {
+  const run = async (code) => ({ ok: true, output: `=${code}`, ms: 1 });
+  let engine = script([call('a')], [call('a')], [call('x', 'search')], [call('')], [text('Done')]);
+  let reply = await ask(engine, { run });
+  assert.equal(textOf(reply), 'Done');
+  assert.equal(reply.parts.filter((part) => part.type === 'code').length, 1);
+  const said = engine.requests.at(-1).messages.filter((m) => m.role === 'tool').map((m) => m.text);
+  assert.match(said[1], /already run.*\n=a/);
+  assert.match(said[2], /no tool called search/);
+  assert.match(said[3], /no code/);
+
+  const endless = (request) => (request.tools.length ? [call(`n${request.messages.length}`)] : [text('Enough')]);
+  engine = script(...Array(9).fill(endless));
+  reply = await ask(engine, { run });
+  assert.equal(textOf(reply), 'Enough');
+  assert.equal(engine.requests.length, 7);
+
+  const same = (request) => (request.tools.length ? [call('same')] : [text('Fine')]);
+  reply = await ask(script(...Array(9).fill(same)), { run });
+  assert.equal(textOf(reply), 'Fine');
+});
+
+test('an unreadable tool call falls back to answering without tools', async () => {
+  const engine = script(new EngineError('failed', 'x', 'error parsing tool call: raw=…'), [text('Four')]);
+  const reply = await ask(engine, { run: async () => assert.fail() });
+  assert.equal(textOf(reply), 'Four');
+  assert.deepEqual(engine.requests.map((request) => request.tools.length), [1, 0]);
+});
+
+test('empty answers are asked for once more, then explained', async () => {
+  let engine = script([text('  ')], [text('Here')]);
+  assert.equal(textOf(await ask(engine)), 'Here');
+  assert.match(engine.requests[1].messages.at(-1).text, /write your answer/);
+  const reply = await ask(script([], []));
+  assert.equal(reply.status, 'error');
+  assert.equal(reply.error.kind, 'empty');
+});
+
+test('thinking that never ends is dropped in favour of an answer', async () => {
+  for (const turn of [[thinking('hm '), end('length')], [thinking('wait, no. '.repeat(400))]]) {
+    const engine = script(turn, [text('Short answer')]);
+    const reply = await ask(engine, { think: true });
+    assert.equal(textOf(reply), 'Short answer');
+    assert.deepEqual(engine.requests.map((request) => request.think), [true, false]);
+  }
+});
+
+test('an answer that repeats itself or runs out of room says so', async () => {
+  let reply = await ask(script(Array(600).fill(text('and so on '))));
+  assert.deepEqual([reply.status, reply.note], ['done', 'stuck']);
+  reply = await ask(script([text('Once upon'), end('length')]));
+  assert.deepEqual([reply.status, reply.note, textOf(reply)], ['done', 'cut', 'Once upon']);
+});
+
+test('stopping keeps what was written', async () => {
+  const controller = new AbortController();
+  const engine = script([text('One '), text('two')]);
+  const reply = await ask(engine, { signal: controller.signal, onChange() { if (engine.requests.length) controller.abort(); } });
+  assert.equal(reply.status, 'stopped');
+  assert.equal(reply.error, null);
+});
+
+test('errors are kept with their kind', async () => {
+  const reply = await ask(script(new EngineError('memory', 'Too big', 'x')));
+  assert.deepEqual([reply.status, reply.error.kind, reply.error.message], ['error', 'memory', 'Too big']);
+  const odd = await ask(script(new TypeError('bug')));
+  assert.equal(odd.error.message, 'Something went wrong in the app.');
+});
+
+// ------------------------------------------------------------ pages
+
+const filler = '<!-- a longer page, so that a fix is not mistaken for a shortened one -->\n'.repeat(4);
+const page = (body) => `<!DOCTYPE html>\n<html>\n<body>\n${filler}${body}\n</body>\n</html>`;
+const block = (html) => `\`\`\`html\n${html}\n\`\`\``;
+const report = (...problems) => ({ problems: problems.map((p) => (typeof p === 'string' ? { kind: 'error', text: p } : p)), outside: [], unsure: false, tried: { buttons: 1, fields: 0, keys: 10 } });
+/** Decides a page's report from a word in it. */
+const tester = (table) => {
+  const seen = [];
+  const run = async (html, signal) => {
+    signal?.throwIfAborted();
+    seen.push(html);
+    return table[Object.keys(table).find((word) => html.includes(word))] ?? report();
+  };
+  return Object.assign(run, { seen });
+};
+
+test('a good page is tested and left alone', async () => {
+  const check = tester({});
+  const reply = await ask(script([text(`Here you go:\n${block(page('GOOD'))}\nEnjoy!`)]), { test: check });
+  assert.equal(reply.check.state, 'passed');
+  assert.equal(check.seen.length, 1);
+  assert.ok(textOf(reply).endsWith('Enjoy!'));
+  assert.equal((await ask(script([text('No page')]), { test: check })).check, null);
+});
+
+test('a broken page is fixed in place', async () => {
+  const engine = script([text(`Before\n${block(page('BAD'))}\nAfter`)], [text(`Sure!\n${block(page('GOOD'))}`)]);
+  const reply = await ask(engine, { question: 'Make a game', test: tester({ BAD: report({ kind: 'error', text: 'ReferenceError: x is not defined', line: 5, code: 'x()', hint: 'H' }) }) });
+  assert.equal(reply.check.state, 'fixed');
+  assert.deepEqual(reply.check.fixed.map((problem) => problem.text), ['ReferenceError: x is not defined']);
+  assert.deepEqual(reply.check.problems, []);
+  assert.equal(textOf(reply), `Before\n${block(page('GOOD'))}\nAfter`);
+  const prompt = engine.requests[1].messages[1].text;
+  assert.match(prompt, /“Make a game”/);
+  assert.match(prompt, /1\. ReferenceError: x is not defined, at line 5: `x\(\)`\. H/);
+  assert.ok(prompt.includes(block(page('BAD'))));
+});
+
+test('fixing one mistake can uncover the next', async () => {
+  const engine = script([text(block(page('ONE')))], [text(block(page('TWO')))], [text(block(page('GOOD')))]);
+  const reply = await ask(engine, { test: tester({ ONE: report('SyntaxError: Unexpected token'), TWO: report('ReferenceError: y', 'TypeError: z') }) });
+  assert.equal(reply.check.state, 'fixed');
+  assert.ok(textOf(reply).includes('GOOD'));
+});
+
+test('the best version is kept when a page cannot be fixed', async () => {
+  const engine = script([text(block(page('ONE')))], [text(block(page('WORSE')))], [text(block(page('ALSO')))]);
+  const reply = await ask(engine, { test: tester({ ONE: report('TypeError: a'), WORSE: report('TypeError: a', 'TypeError: b'), ALSO: report('TypeError: a') }) });
+  assert.equal(reply.check.state, 'failed');
+  assert.ok(textOf(reply).includes('ONE'));
+  assert.deepEqual(reply.check.problems.map((problem) => problem.text), ['TypeError: a']);
+  assert.deepEqual(reply.check.fixed, []);
+  assert.match(engine.requests[2].messages[1].text, /earlier attempt.*TypeError: a; TypeError: b/);
+});
+
+test('shortened, cut off or missing repairs are refused', async () => {
+  const bad = { test: tester({ BAD: report('TypeError: a') }) };
+  const shortened = text(block(page('<script>\nfixed();\n// ... rest of the code stays the same\n</script>')));
+  const engine = script([text(block(page('BAD')))], [shortened], [text(block(page('NEW'))), end('length')]);
+  const reply = await ask(engine, bad);
+  assert.equal(reply.check.state, 'failed');
+  assert.ok(textOf(reply).includes('BAD'));
+  assert.equal(bad.test.seen.length, 1);
+  const refused = await ask(script([text(block(page('BAD')))], [text('I cannot do that.')], [text(block('<!doctype html><p>tiny'))]), bad);
+  assert.equal(refused.check.state, 'failed');
+});
+
+test('a page in separate files gets its corrected version added below', async () => {
+  const files = `${block(page('<script src="a.js"></script>'))}\n\n\`\`\`js\nBAD\n\`\`\``;
+  const reply = await ask(script([text(files)], [text(block(page('GOOD')))]), { test: tester({ BAD: report('TypeError: a') }) });
+  assert.equal(reply.check.state, 'fixed');
+  assert.ok(textOf(reply).startsWith(files));
+  assert.ok(textOf(reply).endsWith(`in one file:**\n\n${block(page('GOOD'))}`));
+});
+
+test('a repair that is stopped or fails does not spoil the answer', async () => {
+  const controller = new AbortController();
+  const stopping = script([text(block(page('BAD')))], () => { controller.abort(); return [text('x')]; });
+  let reply = await ask(stopping, { signal: controller.signal, test: tester({ BAD: report('TypeError: a') }) });
+  assert.deepEqual([reply.status, reply.check.state, reply.check.repairStopped], ['done', 'failed', true]);
+  assert.ok(textOf(reply).includes('BAD'));
+  reply = await ask(script([text(block(page('BAD')))], new EngineError('limit', 'Used up')), { test: tester({ BAD: report('TypeError: a') }) });
+  assert.deepEqual([reply.status, reply.check.state, reply.check.repairError], ['done', 'failed', 'Used up']);
+});
+
+test('a page too big to rewrite is reported, not cut short', async () => {
+  const engine = script([text(block(page(`BAD ${'word '.repeat(9000)}`)))]);
+  const reply = await ask(engine, { test: tester({ BAD: report('TypeError: a') }) });
+  assert.deepEqual([reply.check.state, reply.check.tooBig, engine.requests.length], ['failed', true, 1]);
+});
+
+test('a page written without a code fence is still tested', async () => {
+  const check = tester({});
+  const reply = await ask(script([text(`${page('GOOD')}`)]), { test: check });
+  assert.equal(reply.check.state, 'passed');
+  assert.equal(textOf(reply), block(page('GOOD')));
+});
+
+// ------------------------------------------------------------ context
+
+const user = (value) => ({ role: 'user', text: value });
+const assistant = (value) => ({ role: 'assistant', text: value });
+const long = (word, times) => `${word} `.repeat(times);
+
+test('a short chat is sent whole', () => {
+  const history = [user('a'), assistant('b'), user('c')];
+  const fit = fitMessages({ system: 'S', history, context: 8192 });
+  assert.deepEqual(fit.messages, [{ role: 'system', text: 'S' }, ...history]);
+  assert.equal(fit.dropped, 0);
+  assert.ok(fit.room > 7000 && fit.room < 8192);
+});
+
+test('the oldest messages go first and a chat still begins with the user', () => {
+  const history = [user(long('one', 1200)), assistant(long('two', 1200)), user(long('three', 1200)), assistant(long('four', 1200)), user('last')];
+  const all = fitMessages({ system: 'S', history, context: 32768 });
+  const each = (32768 - all.room) / 4;
+  // Room for three and a half of the long messages, so the third one, an answer, has to go as well.
+  const fit = fitMessages({ system: 'S', history, context: Math.round((each * 3.5) / 0.6) });
+  assert.equal(all.dropped, 0);
+  assert.equal(fit.dropped, 2);
+  assert.deepEqual(fit.messages.map((m) => m.role), ['system', 'user', 'assistant', 'user']);
+  // Room for one and a half: only an answer would fit, and a chat cannot begin with that.
+  const least = fitMessages({ system: 'S', history, context: Math.round((each * 1.5) / 0.6) });
+  assert.deepEqual([least.dropped, least.messages.map((m) => m.role)], [4, ['system', 'user']]);
+});
+
+test('old versions of a page make way before whole messages do', () => {
+  const big = (name) => assistant(block(`<!doctype html><p>${name}${long('text', 1200)}`));
+  const history = [user('v1'), big('FIRST'), user('v2'), big('SECOND'), user('v3'), big('THIRD'), user('go on')];
+  const fit = fitMessages({ system: 'S', history, context: 5000 });
+  const sent = fit.messages.map((m) => m.text).join('\n');
+  assert.equal(fit.dropped, 0);
+  assert.ok(sent.includes('THIRD') && !sent.includes('SECOND') && !sent.includes('FIRST'));
+  assert.equal(history[1].text.includes('FIRST'), true, 'the chat itself is not changed');
+});
+
+test('a message that cannot fit is refused with advice', () => {
+  assert.throws(() => fitMessages({ system: 'S', history: [user(long('word', 9000))], context: 8192 }), (error) => error.kind === 'too-long' && /Shorten it by about \d+%/.test(error.message));
+});
+
+test('the system prompt mentions only what is there', () => {
+  const now = new Date(2026, 11, 22);
+  assert.match(systemPrompt({ tools: true, now }), /Tuesday,? 22 December 2026/);
+  assert.match(systemPrompt({ tools: true, now }), /run_javascript/);
+  assert.doesNotMatch(systemPrompt({ tools: false, now }), /run_javascript|also asks/);
+  assert.match(systemPrompt({ tools: false, instructions: ' Be brief ', now }), /also asks:\nBe brief$/);
+});
+
+// ------------------------------------------------------------ code
+
+test('code is found in whatever form a model sends it', () => {
+  assert.equal(codeFrom({ code: ' 1+1 ' }), '1+1');
+  assert.equal(codeFrom('{"code":"1+1"}'), '1+1');
+  assert.equal(codeFrom({ javascript: '2' }), '2');
+  assert.equal(codeFrom('console.log(1)'), 'console.log(1)');
+  assert.equal(codeFrom({ code: '```js\nlet a;\n```' }), 'let a;');
+  for (const nothing of [{}, null, undefined, '', '{"code": "unfin', { code: 5 }]) assert.equal(codeFrom(nothing), '', JSON.stringify(nothing));
+});
+
+test('the last expression becomes the result', async () => {
+  const AsyncFunction = (async () => {}).constructor;
+  const value = (code) => new AsyncFunction(returnLast(acorn, code))();
+  assert.equal(await value('const a = 2; a * 21'), 42);
+  assert.equal(await value('const a = await Promise.resolve(3)\na // done'), 3);
+  assert.deepEqual(await value('({ a: 1 })'), { a: 1 });
+  assert.equal(await value('if (true) { 5 }'), undefined);
+  assert.equal(await value('return 7'), 7);
+  assert.equal(await value('"use strict"'), undefined);
+  assert.equal(await value('"just text"'), 'just text');
+  assert.equal(await value('1, 2;'), 2);
+  assert.equal(await value(''), undefined);
+  assert.throws(() => returnLast(acorn, 'let a = 1;\nlet b = ;'), /SyntaxError: Unexpected token, on line 2: let b = ;/);
+  assert.throws(() => returnLast(acorn, 'import x from "x"'), /cannot be imported/);
+});

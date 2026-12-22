@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Preview</title>
+<!--
+  Pages written by a model are shown inside this one, as a data: frame. Both frames are sandboxed, so a page
+  cannot reach the app, its chats or its settings. The page also inherits the policy below, which keeps it
+  from contacting anything except well-known libraries, fonts and picture services.
+
+  A data: frame is used because Safari hides the details of errors in every other kind of sandboxed page.
+-->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: data: https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://esm.sh https://code.jquery.com https://ajax.googleapis.com https://cdn.tailwindcss.com; style-src 'unsafe-inline' blob: data: https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; img-src data: blob: https://picsum.photos https://fastly.picsum.photos https://placehold.co https://images.unsplash.com https://upload.wikimedia.org; media-src data: blob:; connect-src data: blob: https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; worker-src blob: data:; frame-src data: blob:; form-action 'none'">
+<style>
+  html, body, iframe { display: block; width: 100%; height: 100%; margin: 0; border: 0; }
+</style>
+</head>
+<body>
+<script>
+  addEventListener('message', (event) => {
+    if (event.source !== parent || typeof event.data?.html !== 'string') return;
+    const bytes = new TextEncoder().encode(event.data.html);
+    let text = '';
+    for (let at = 0; at < bytes.length; at += 32768) text += String.fromCharCode(...bytes.subarray(at, at + 32768));
+    const frame = document.createElement('iframe');
+    frame.title = 'Page';
+    frame.allow = 'fullscreen *; autoplay *';
+    frame.src = `data:text/html;charset=utf-8;base64,${btoa(text)}`;
+    document.body.replaceChildren(frame);
+  });
+  // The app gives this frame the focus. The page inside is what should have it.
+  addEventListener('focus', () => document.querySelector('iframe')?.focus());
+  parent.postMessage({ from: 'page', type: 'ready' }, '*');
+</script>
+</body>
+</html>

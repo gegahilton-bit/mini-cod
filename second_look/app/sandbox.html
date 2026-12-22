@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Code runner</title>
+<!-- Code written by a model runs in a worker inside this sandboxed page. It has no network and no access to the app. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:">
+</head>
+<body>
+<script type="text/plain" id="worker">
+  const MOST = 6000;
+  const lines = [];
+  let size = 0;
+
+  const number = (value) => String(Number.isInteger(value) || !Number.isFinite(value) ? value : Number(value.toPrecision(15)));
+  const show = (value, depth = 0) => {
+    if (typeof value === 'string') return depth ? JSON.stringify(value) : value;
+    if (typeof value === 'number') return Object.is(value, -0) ? '0' : number(value);
+    if (typeof value === 'function') return `[function ${value.name || 'anonymous'}]`;
+    if (value === null || typeof value !== 'object') return String(value);
+    if (value instanceof Error) return `${value.name}: ${value.message}`;
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? 'Invalid Date' : `${value.toISOString()} (${value.toDateString()})`;
+    if (value instanceof RegExp) return String(value);
+    const list = (items, each) => {
+      const shown = [];
+      let count = 0;
+      for (const item of items) {
+        if (count++ === 100) { shown.push('…'); break; }
+        shown.push(each(item));
+      }
+      return shown.join(', ');
+    };
+    const deeper = (item) => (depth > 3 ? '…' : show(item, depth + 1));
+    if (value instanceof Map) return `Map(${value.size}) { ${list(value, ([key, item]) => `${show(key, 1)}: ${deeper(item)}`)} }`;
+    if (value instanceof Set) return `Set(${value.size}) { ${list(value, deeper)} }`;
+    if (Array.isArray(value) || ArrayBuffer.isView(value) && !(value instanceof DataView)) return `[${list(value, deeper)}]`;
+    return `{ ${list(Object.entries(value), ([key, item]) => `${key}: ${deeper(item)}`)} }`;
+  };
+  const print = (...values) => {
+    if (size > MOST) return;
+    const line = values.map((value) => show(value)).join(' ');
+    size += line.length + 1;
+    lines.push(size > MOST ? `${line.slice(0, Math.max(0, line.length - (size - MOST)))}… (cut short: too much output)` : line);
+  };
+  for (const name of ['log', 'info', 'warn', 'error', 'debug', 'table', 'dir']) console[name] = print;
+  self.print = print;
+
+  onmessage = async ({ data }) => {
+    const start = performance.now();
+    const done = (ok) => postMessage({ ok, output: lines.join('\n'), ms: performance.now() - start });
+    try {
+      const AsyncFunction = (async () => {}).constructor;
+      const value = await new AsyncFunction(data)();
+      const last = value === undefined ? '' : show(value);
+      if (last && last !== lines.at(-1)) print(value);
+      done(true);
+    } catch (error) {
+      print(error);
+      done(false);
+    }
+  };
+</script>
+<script>
+  const source = URL.createObjectURL(new Blob([document.getElementById('worker').textContent], { type: 'text/javascript' }));
+  const workers = new Map();
+  const stop = (id) => {
+    workers.get(id)?.terminate();
+    workers.delete(id);
+  };
+  addEventListener('message', (event) => {
+    if (event.source !== parent) return;
+    const { id, code, limit } = event.data;
+    if (code === undefined) return stop(id);
+    const finish = (result) => {
+      if (!workers.has(id)) return;
+      stop(id);
+      parent.postMessage({ from: 'runner', id, ...result }, '*');
+    };
+    const worker = new Worker(source);
+    workers.set(id, worker);
+    worker.onmessage = (message) => finish(message.data);
+    worker.onerror = (error) => finish({ ok: false, output: error.message || 'The code could not be run.', ms: 0 });
+    setTimeout(finish, limit, { ok: false, output: `Stopped: the code was still running after ${limit / 1000} seconds.`, ms: limit });
+    worker.postMessage(code);
+  });
+  parent.postMessage({ from: 'runner', ready: true }, '*');
+</script>
+</body>
+</html>

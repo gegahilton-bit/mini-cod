@@ -1,0 +1,14 @@
+{
+  "name": "second-look",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A free AI chat app that runs open models and tests its own work",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
