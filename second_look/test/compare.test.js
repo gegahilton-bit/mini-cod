@@ -1,0 +1,311 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as acorn from '../app/vendor/acorn.js';
+import { calculates, confirms, contradicts, fitsQuestion, hasInput } from '../app/js/compare.js';
+import { parseCode } from '../app/js/runner.js';
+
+const COST = 'How much is it?';
+const TIME = 'How long does it take?';
+const TRAIN = 'My train leaves at 13:20 and takes 1 hour 40 minutes. When do I arrive?';
+const FILM = 'A film starts at 19:40 and lasts 137 minutes. When does it end?';
+const PIZZAS = 'Which pizza is cheaper, 30 cm for £9 or 40 cm for £14?';
+const FLIGHT = 'A flight leaves at 22:30 and takes 7 hours 45 minutes. When does it land?';
+
+test('an answer that says something else than the code is found', () => {
+  for (const [output, text, question = COST] of [
+    ['32.256', 'That is £28.80 each.'],
+    ['859', 'The number is 3543.'],
+    ['442450701', 'The answer is 442,252,701.'],
+    ['95.2', 'About 100.'],
+    ['[120,345]', 'They are 121 and 346.'],
+    ['0.125', 'The chance is 1/6.'],
+    ['2.6666666666666665', 'You need 2 1/3 cups.'],
+    ['1234567', 'You pay ₹12,43,567.'],
+    ['217', '17,5 % von 1240 sind **210,8**.', 'Wie viel sind 17,5 % von 1240?'],
+    ['3199.97', 'There will be £3,217.34 after 6 years.', 'I put £2,500 in an account paying 4.2% a year. How much is there after 6 years?'],
+    ['2005200', 'There are 1,999,200 seconds in 3 weeks, 2 days, and 5 hours.', 'How many seconds are there in 3 weeks, 2 days and 5 hours?'],
+    ['3076.8037383177572', '987654/321 = 3,077.778', 'What is 987654 divided by 321, to 3 decimal places?'],
+    // Lengths of time.
+    ['5400', 'It takes about 5 hours.'],
+    ['135', 'It takes 2 hours and 5 minutes.', TIME],
+    ['8100', 'It takes 2 h 25 min.', TIME],
+    ['0.75', 'That is 40 minutes.', TIME],
+    // Times of day.
+    ['6:15', 'It lands at **05:15** the next day.', FLIGHT],
+    ['06:15', 'It lands at 5:15 AM.', FLIGHT],
+    ['15:00', 'You arrive at 4 pm.', TRAIN],
+    // Days of the week.
+    ['Sunday', 'It was a **Wednesday**.'],
+    ['0\n(In getDay(), 0 is Sunday.)', '20 July 1969 was a Wednesday.', 'What day was 20 July 1969?'],
+    ['Sun Jul 20 1969', 'No, it was a Saturday, not a Monday.', 'Was 20 July 1969 a Monday?'],
+  ]) assert.equal(contradicts([output], text, question), true, `${output} | ${text}`);
+});
+
+test('an answer that writes the result of the code in another way is not accused', () => {
+  for (const [output, text, question = COST] of [
+    ['32.256000000000004', 'That is £32.26 each.'],
+    ['32.256', 'Rund 32,26 € pro Person.'],
+    ['32.3', 'That is 32.26.'],
+    ['1234567', 'It comes to 1,234,567.'],
+    ['1234567', 'About 1.2 million.'],
+    ['1234567.891', 'Genau 1 234 567,89.'],
+    ['1234.5', '1.234,50 €'],
+    ['1234567.5', 'You pay ₹12,34,567.50 in total.'],
+    ['12345678', '₹1,23,45,678'],
+    ['123987', 'The result is $123{,}987$.'],
+    ['123987.5', 'The result is \\(123\\,987.5\\).'],
+    ['6.02e+23', '$6.02 \\times 10^{23}$'],
+    ['99.96', 'Roughly 100.0 km'],
+    ['99.96', '100'],
+    ['5002', 'About 5,000.'],
+    ['442450701', '48213 × 9177 = 442,450,701'],
+    ['Total: 45\nSteps: 12', 'The total is 45.'],
+    ['120 345', 'They are 120 and 345.'],
+    ['[120,345]', 'They are 120 and 345.'],
+    ['7919 is prime', 'Yes, it is.'],
+    ['12', 'That makes twelve.'],
+    ['3486784401 2147483648', '3^20 is larger than 2^31.', 'Which is larger, 3^20 or 2^31?'],
+    ['3486784401', '1. Both were worked out.\n2. The first one is larger.'],
+    ['true', 'Here it is:\n```js\nconst sizes = [120, 345];\n```\nIt works.', 'Write a list of sizes'],
+    ['442450701', 'The result:\n```\n442450701\n```\nThat has 9 digits, or about 28 bits.'],
+    // Shares and fractions.
+    ['0.175', 'That is 17.5%.'],
+    ['1.25', 'That is 25% more.', 'How much more is 50 than 40?'],
+    ['0.88', 'It fell by 12%.', 'How much did it fall?'],
+    ['0.16666666666666666', 'The chance is 1/6.'],
+    ['0.1667', 'The chance is $\\frac{1}{6}$.'],
+    ['6', 'There are six of them, or 2 for each of the 3.'],
+    ['2.6666666666666665', 'You need 2 2/3 cups.'],
+    ['2.6666666666666665', 'You need $2\\,\\tfrac{2}{3}$ cups.'],
+    ['7.25', 'You need 7¼ cups.'],
+    ['0.375', 'You need ⅜ of a cup.'],
+    // What has no exact number, or is put together from two units.
+    ['12.566370614359172', 'The area is 4π.', 'What is the area of a circle with a radius of 2?'],
+    ['8.48528137423857', 'It is $6\\sqrt{2}$.', 'How long is the diagonal of a square with a side of 5?'],
+    ['71', 'That is 5 feet 11 inches.', 'How tall is he?'],
+    ['71', 'He is 5′11″.', 'How tall is he?'],
+    // Lengths of time.
+    ['135', 'It takes 2 hours and 15 minutes.', TIME],
+    ['2.25', 'It takes 2 hours and 15 minutes.', TIME],
+    ['4.666666666666667', 'You need 4 hours and 40 minutes.', TIME],
+    ['86.4', 'It takes 1 minute and 26.4 seconds.', TIME],
+    ['0.75', 'That is 45 minutes.', TIME],
+    ['7200', 'That is 2 hours.', TIME],
+    ['150', 'That is 2 and a half hours.', TIME],
+    ['135', 'It takes 2h15.', TIME],
+    ['18', 'That is 1 year and 6 months.', TIME],
+    ['599', 'That is 1 year, 7 months and 19 days.', TIME],
+    ['2005200', 'There are 2,005,200 seconds in 3 weeks, 2 days and 5 hours.', 'How many seconds are there in 3 weeks, 2 days and 5 hours?'],
+    ['2005200', 'There are about 2 million.', 'How many seconds are there in 3 weeks, 2 days and 5 hours?'],
+    ['0.125', 'It is 0.125.', 'What is 1/8 as a decimal?'],
+    ['8100', 'Es dauert 2 Stunden und 15 Minuten.', 'Wie lange dauert es?'],
+    ['135', 'Cela prend 2 heures et 15 minutes.', 'Combien de temps ?'],
+    ['135', 'Se tarda 2 horas y 15 minutos.', '¿Cuánto se tarda?'],
+    // Times of day.
+    ['15:00', 'You arrive at 3 pm.', TRAIN],
+    ['15:00', 'You arrive at **3:00 PM**.', TRAIN],
+    ['15:00', 'You arrive at 3 o’clock in the afternoon.', TRAIN],
+    ['15:00', 'You arrive at 3 in the afternoon.', TRAIN],
+    ['15:00', 'Vous arrivez à 15 h 00.', TRAIN],
+    ['12:30 AM', 'It is over at 00:30.', 'When is it over?'],
+    ['Arrival: 15:00, 100 minutes', 'Leave at 13:20 to arrive at 3 p.m.', 'When do I arrive?'],
+    // Dates and days of the week.
+    ['2024-12-25T00:00:00.000Z', 'Christmas is on 25 December.', 'When is Christmas?'],
+    ['Sunday', 'It was a Sunday, 14 days before the 3rd.'],
+    ['Sunday', 'Es war ein Sonntag.'],
+    ['Friday', 'If today is Wednesday, it is Friday in 100 days.', 'Today is Wednesday. What day is it in 100 days?'],
+    ['Friday', 'Yes, that is a Friday, and the day before is a Thursday.', 'Is 5 June 2026 a Friday?'],
+    ['Friday', 'Yes. It comes after Thursday.', 'Is 5 June 2026 a Friday, the day after Thursday?'],
+    ['Sat Jun 22 2024', 'It is 22 June 2024. The office is open from Monday to Friday.'],
+    ['Monday\nFriday', 'The third one is a Wednesday.'],
+  ]) assert.equal(contradicts([output], text, question), false, `${output} | ${text}`);
+  assert.equal(contradicts([], 'It is 4711.', 'What is it?'), false, 'nothing was run');
+  assert.equal(contradicts(['17', '4711'], 'It is 17.', 'What is it?'), false, 'one of several runs');
+});
+
+test('an answer that ends with the result of the code is confirmed, however it is written', () => {
+  const DATE = 'When is it?';
+  for (const [output, text, question = COST] of [
+    ['397.8', 'So, 17% of £2,340 is £397.80.', 'What is 17% of £2,340?'],
+    ['10.65', 'Total cost = £7.05 + £3.60 = £10.65'],
+    ['7.05 3.6 10.65', '- £7.05\n- £3.60\n\n**£10.65**'],
+    ['12345678.9', '**12,345,678.90**'],
+    ['11.142857142857142', 'That is 11.14 miles per litre.'],
+    ['11.142857142857142', 'That is about 11.1.'],
+    ['1234567', 'about 1.2 million people'],
+    ['13646', 'Du bist 13.646 Tage alt.'],
+    ['1.7083333333333335', 'Rounded, that is 1.708.'],
+    ['17.17', 'You need 18 days.'],
+    ['1015', '3F7 is 1015 in decimal.', 'What is the hexadecimal number 3F7 in decimal?'],
+    ['26.8', 'The average is 26.8.', 'What is the average of 14, 27, 33, 8 and 52?'],
+    ['Prime factors: 7, 11, 13', '1001 = 7 × 11 × 13, so they are **7**, **11** and **13**.', 'What are the prime factors of 1001?'],
+    ['4.5', 'You need 5 boxes.'],
+    // A choice between what is in the question.
+    ['the 40 cm pizza', 'The 40 cm pizza is cheaper.', PIZZAS],
+    ['0.0127\n0.0111\nThe one of 40 cm', '- 30 cm: £0.0127\n- 40 cm: £0.0111\n\nThe **40 cm** pizza is cheaper.', PIZZAS],
+    ['0.0111', 'The 40 cm pizza is cheaper: **£0.0111** per cm².\n\nThat is for £14, not £9.', PIZZAS],
+    // Shares and fractions.
+    ['0.3930817610062893', 'about 39.3% of your income'],
+    ['39.30817610062893', '**39.3%**'],
+    ['0.15', '15%'],
+    ['15', 'By 15 per cent.'],
+    ['2.6666666666666665', '2⅔ cups'],
+    ['2.6666666666666665', '$2\\frac{2}{3}$'],
+    ['0.125', 'one part, or 1/8'],
+    // Lengths of time.
+    ['135', 'It takes 2 hours and 15 minutes.', TIME],
+    ['2.25', 'It takes 2 hours and 15 minutes.', TIME],
+    ['2 hours 15 minutes', '**2 h 15 min**', TIME],
+    ['8 hours 35 minutes', 'That is 515 minutes.', TIME],
+    ['30900000', 'That is 8 hours and 35 minutes.', TIME],
+    ['30', '2 and a half years, so 30 months', TIME],
+    ['2005200', '**3 weeks**, **2 days** and **5 hours** are **2,005,200 seconds**.', 'How many seconds are 3 weeks, 2 days and 5 hours?'],
+    // The question already says it in another way.
+    ['135', 'That is **135 minutes**.', 'How many minutes are 2 hours and 15 minutes?'],
+    ['135', '2 × 60 = 120 minutes, and 120 + 15 = 135 minutes.', 'How many minutes are 2 hours and 15 minutes?'],
+    ['0.125', '1/8 = 0.125', 'What is 1/8 as a decimal?'],
+    ['12.5', '0.125 is 12.5%.', 'What is 0.125 as a percentage?'],
+    // Times of day.
+    ['21:57', 'The film ends at 21:57.', DATE],
+    ['Tue Dec 22 2026 21:57:00', 'It ends at 9:57 pm.', DATE],
+    ['6:15', 'It lands at **6:15 a.m.** the next day.', FLIGHT],
+    ['15:00', 'At 3 pm.', TRAIN],
+    // Days and dates.
+    ['Friday', 'It will be a **Friday**.', DATE],
+    ['Fri Jul 04 2031', 'A Friday.', DATE],
+    ['Friday', 'Es ist ein Freitag.', DATE],
+    ['Friday', 'C’est un **vendredi**.', DATE],
+    ['5\n(In getDay(), 5 is Friday.)', 'It is a Friday.', DATE],
+    ['2025-02-13T00:00:00.000Z (Thu Feb 13 2025)', 'That is 13 February 2025.', DATE],
+    ['2025-02-13', '**February 13, 2025**', DATE],
+    ['2/13/2025', 'Thursday, 13 February 2025', DATE],
+    ['13/02/2025', 'the 13th of February', DATE],
+    ['2025-02-13', 'Am 13.02.2025.', DATE],
+    ['2025-02-13', 'le 13 février 2025', DATE],
+    ['Thu Feb 13 2025', 'el 13 de febrero de 2025', DATE],
+  ]) {
+    assert.equal(confirms(output, text, question), true, `${output} | ${text}`);
+    assert.equal(contradicts([output], text, question), false, `${output} | ${text}`);
+  }
+});
+
+test('an answer is not confirmed when its result is another one, or when it has none', () => {
+  for (const [output, text, question = COST] of [
+    ['397.8', 'So, 17% of £2,340 is £400.00.', 'What is 17% of £2,340?'],
+    ['397.8', '**£400**', 'What is 17% of £2,340?'],
+    ['397.8', '£39.78'],
+    ['50.3', '502.7 cm³'],
+    ['66.66666666666667', '6,667 steps'],
+    ['11.142857142857142', 'That is 11.4 miles.'],
+    ['11.142857142857142', 'That is 11.15 miles.'],
+    ['1.37', '1. Add them up.\n2. Divide them.\n\nThat is 1.87.'],
+    ['3.1 1.3', '1. Divide the first one: 3.1.\n2. Divide the second one: 2.6.'],
+    ['1000', 'It is **100**.'],
+    ['10.65', 'Total cost = £6.95 + £3.60 = £10.55'],
+    ['7.05 3.6 10.65', '- £7.05\n- £3.60\n\n**£10.55**'],
+    ['21', 'So, the answer is 87 days.', TIME],
+    ['135', 'It takes 2 hours and 25 minutes.', TIME],
+    ['21:57', 'It ends at 21:37.', TIME],
+    ['Friday', 'It is a Thursday.'],
+    ['0\n(In getDay(), 0 is Sunday.)', 'getDay() returns `0` (Sunday), so it is a **Wednesday**.'],
+    ['2025-02-13', 'That is 14 February 2025.'],
+    ['2025-02-13', 'That is 13 March 2025.'],
+    ['2025-02-13', '13 February 2026'],
+    ['Thu Feb 13 2025', 'Friday, 13 February 2025'],
+    // A choice between what is in the question.
+    ['the 30 cm pizza', 'The 40 cm pizza is cheaper.', PIZZAS],
+    ['0.0127\n0.0111', '- 30 cm: £0.0127\n- 40 cm: £0.0111\n\nThe 30 cm pizza is cheaper.', PIZZAS],
+    ['30 cm: £0.01\n40 cm: £0.01', '- 30 cm: £0.0127\n- 40 cm: £0.0111\n\nThe 40 cm pizza is cheaper.', PIZZAS],
+    ['0.0111', 'The **40 cm** pizza is cheaper, at £0.0111.', PIZZAS],
+    // Small numbers are far apart.
+    ['2.1', 'You need 3 boxes.'],
+    ['0.3', 'It is 0.34.'],
+    ['1', 'It ends at 21:57.', FILM],
+    ['1922-05-01T02:17:00.000Z (Mon May 01 1922)', 'The film ends at 21:57.', FILM],
+    ['0.17', 'Multiply 2,340 by 0.17 to get 400.', 'What is 17% of £2,340?'],
+    ['135', 'That is **125 minutes**.', 'How many minutes are 2 hours and 15 minutes?'],
+    ['120', '10% of 120 is 12, so it is 108.', 'What is 120 less 10%?'],
+    ['Weekly budget:\nTotal: £150\nExpenses: £90\nRemaining: £60', 'Remaining: £150 - (£20 + £40) = £150 - £60 = £90', 'Make a weekly budget for a student with £150.'],
+    ['true', 'Yes, it is.'],
+    ['7', 'I cannot say.'],
+    ['', 'It is 5.'],
+  ]) assert.equal(confirms(output, text, question), false, `${output} | ${text}`);
+});
+
+test('an answer that was written again must not end with what was wrong before', () => {
+  const days = 'How many days are there from 14 March 2023 to 2 November 2024?';
+  const wrong = 'There are **564 days** between the two dates.';
+  const moon = 'What day of the week was 20 July 1969?';
+  for (const [output, first, answer, question] of [
+    ['599', wrong, 'There are **599 days** between the two dates.', days],
+    ['599', wrong, 'From **14 March 2023** to **2 November 2024** it is **599 days**.\n\nThat is about 86 weeks.', days],
+    ['599', wrong, 'First 365 days, then 234.\n\n365 + 234 = 599', days],
+    ['599', 'There are 564 days.', 'It is not 564, as I said.\n\nThere are 599 days.', days],
+    ['0\n(In getDay(), 0 is Sunday.)', 'It was a **Wednesday**.', 'It was a **Sunday**.', moon],
+  ]) assert.equal(confirms(output, answer, question, first), true, `${output} | ${answer}`);
+  for (const [output, first, answer, question] of [
+    ['599', wrong, wrong, days],
+    ['599', wrong, 'The code gives 599, so there are **564 days**.', days],
+    ['599', wrong, 'The code gives 599.\n\nWith the last day that makes **612 days**.', days],
+    ['599', wrong, 'The code gives 599.\n\nSo there are 564 days.', days],
+    ['599', wrong, 'You are right, I am sorry.', days],
+    ['599', wrong, '', days],
+    ['2005200', 'It is **1,999,200 seconds**.', '2 days are 172,800 seconds. In all it is 1,999,200 seconds, or 2,005,200.', 'How many seconds are 3 weeks, 2 days and 5 hours?'],
+    ['0\n(In getDay(), 0 is Sunday.)', 'It was a **Wednesday**.', 'The code returns `0` (Sunday), so it was a **Wednesday**.', moon],
+    ['28 pens: 37.80', 'They cost £38.70.', '28 pens cost £39.70.', 'How much are 28 pens at £1.35?'],
+  ]) assert.equal(confirms(output, answer, question, first), false, `${output} | ${answer}`);
+});
+
+test('a calculation in an answer is noticed', () => {
+  for (const text of [
+    '28 × 1.35 = 37.80', 'Total = 28 × 1.35', 'So: 134 / 5 = 26.8', '£64 - £9.60 = £54.40', '$$ 0.17 \\times 2340 = 397.8 $$', '\\frac{485}{100} \\approx 4.85', '45 ÷ 9 ≈ 5', '19:40 + 2 hours = 21:40',
+  ]) assert.equal(calculates(text), true, text);
+  for (const text of [
+    'It costs £37.80.', 'It opened in 1998, with 38 rooms.', 'The rule is E = mc².', 'Open Monday-Friday, 9-17.', 'Set `x = 3 * 4` first.', '```js\nconst a = 6 * 7;\n```', 'A = 5', '',
+    '2–3 cups = 600 ml', '2-3 cups = 600 ml', 'c = 299,792,458 m/s ≈ 3 × 10^8 m/s', '$c \\approx 3 \\times 10^8$', 'Mass = 6 · 10²⁴ kg',
+  ]) assert.equal(calculates(text), false, text);
+});
+
+test('a program that works with the numbers of the question is told apart from one with a made-up example', () => {
+  const fits = (code, question, chat) => fitsQuestion(parseCode(acorn, code), question, chat);
+  const FUEL = 'A car uses 6.2 litres per 100 km. How much petrol do I need for 485 km?';
+  for (const [code, question, chat] of [
+    ['console.log(485 / 100 * 6.2)', FUEL],
+    ['const discount = 64 * 0.15; 64 - discount', 'A pair of shoes for £64 is reduced by 15%. What is the new price?'],
+    ['64 * 0.85', 'A pair of shoes for £64 is reduced by 15%. What is the new price?'],
+    ['1240 * 1.175', 'Was sind 1.240 € plus 17,5 %?'],
+    ['2340000 * 0.17', 'What is 17% of £2.34 million?'],
+    ['(2.5 * 12) * 180', 'I save £180 a month. How much do I have after 2 and a half years?'],
+    ['(2 + 45 / 60) * 88', 'How far do I get in 2 hours 45 minutes at 88 km/h?'],
+    ['3 * 7 * 86400', 'How many seconds are there in 3 weeks?'],
+    ['26.2 * 1.609344', 'How many kilometres are 26.2 miles?'],
+    ['26.2 / 0.621371', 'How many kilometres are 26.2 miles?'],
+    ['1.8 * 3.28084', 'How many feet are 1.8 m?'],
+    ['500 / 28.35', 'How many ounces are 500 g?'],
+    ['3.5 * 0.0254', 'How many metres are 3.5 inches?'],
+    ['340 * 0.25', 'What is a quarter of 340?'],
+    ['Math.sqrt(3.14 * 50)', 'What is the square root of 50 times pi?'],
+    ['(new Date(2025, 0, 1) - new Date(1987, 7, 23)) / 86400000', 'I was born on 23 August 1987. How many days old am I on 1 January 2025?'],
+    ['(new Date("2025-01-01") - new Date("1987-08-23")) / (1000 * 60 * 60 * 24)', 'I was born on 23 August 1987. How many days old am I on 1 January 2025?'],
+    ['const start = new Date(2026, 11, 22, 19, 40); start.setMinutes(start.getMinutes() + 137); start.toString()', 'A film starts at 19:40 and lasts 137 minutes. When does it end?'],
+    ['new Date(`2031-03-0${1}`).getDay()', 'What day is 1 March 2031?'],
+    ['"strawberry".split("r").length - 1', 'How many times is the letter r in "strawberry"?'],
+    ['parseInt("3F7", 16)', 'What is the hexadecimal number 3F7 in decimal?'],
+    ['[14, 27, 33, 8, 52].reduce((a, b) => a + b) / 5', 'What is the average of 14, 27, 33, 8 and 52?'],
+    ['28 * 24 * 60', 'How many minutes are there in February 2025?'],
+    ['1.35 * 28', 'And how much are 28?', 'A pen costs £1.35.'],
+  ]) assert.equal(fits(code, question, chat), true, `${code} | ${question}`);
+  for (const [code, question, chat] of [
+    ['200 * 20 / 100', 'How do I work out 20% VAT?'],
+    ['let sum = 0; for (let i = 0; i < 7; i++) sum += i; sum', 'Does it open at 10:00?'],
+    ['(77 - 32) * 5 / 9', 'How do I convert Celsius to Fahrenheit?'],
+    ['const area = (b, h) => b * h / 2; area(3, 4)', 'How do I calculate the area of a triangle?'],
+    ['const food = 35; const total = 150; total - food', 'Make a weekly budget for a student with £150.'],
+    ['28 * 24 * 75', 'How many minutes are there in February 2025?'],
+    ['24 * 60', 'Give me three maths exercises for a 10-year-old, with the solutions.'],
+    ['1.35 * 28', 'And how much are they?', 'A pen costs £1.35. I need 28.'],
+  ]) assert.equal(fits(code, question, chat), false, `${code} | ${question}`);
+
+  for (const question of ['What is 5 + 5?', 'How long is “strawberry”?', 'How many letters has "word"?', 'Wie lang ist „Straße“?', 'Wie viele e hat »Beere«?', "What is 'madam' backwards?", 'Count the letters of `banana`.']) assert.equal(hasInput(question), true, question);
+  for (const question of ['How do I work out VAT?', "What's the point? It's nothing.", 'Explain the theorem of Pythagoras.']) assert.equal(hasInput(question), false, question);
+});

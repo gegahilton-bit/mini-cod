@@ -1,0 +1,335 @@
+// Compares an answer with what code printed for it. One result can be written in many ways: "15:00" is
+// 3 pm, "135" may be 2 hours and 15 minutes, and "2.6667" is 2⅔. So there are two questions to ask here:
+// is the answer surely another result, and is it surely the same one? In case of doubt, both are a no.
+
+import { nodesOf, withoutRounding } from './code-check.js';
+
+// A time of day, such as 15:00, 3:00 p.m. or 3 o'clock.
+const TIME = /(?<![\d:.,/-])([01]?\d|2[0-4])(?::([0-5]\d)(?::[0-5]\d)?(?:\s?[ap]\.?m\b\.?)?|\s?[ap]\.?m\b\.?|\s?o['’]clock)(?![\d:])/gi;
+
+// 12,34,567.50 as in India, 1,234,567.50 or 1.234.567,50 or 1 234 567,50, and 1234567.50.
+const NUMBER = /(\d\d?(?:,\d\d)+,\d{3}(?!\d)|\d{1,3}(?:[.,'’\s]\d{3})+(?!\d)|\d+)(?:[.,](\d+))?/g;
+const PERCENT = String.raw`\s?(?:\\?%|per ?cent\b|prozent\b|pour ?cent\b|por ciento\b|per cento\b|procent\b)`;
+
+// Units of time, in seconds or in months, in the languages that are asked for most.
+const UNITS = [
+  ['seconds', 0.001, /^(ms|milliseconds?|millisekunden?|millisecondes?)$/i],
+  ['seconds', 1, /^(s|secs?|seconds?|sek|sekunden?|secondes?|segundos?|second[oi]|seconden)$/i],
+  ['seconds', 60, /^(min|mins|minutes?|minuten?|minutos?|minut[oi]|minuut)$/i],
+  ['seconds', 3600, /^(h|hrs?|hours?|std|stunden?|heures?|horas?|or[ae]|uur|uren)$/i],
+  ['seconds', 86400, /^(d|days?|tage?n?|jours?|d[ií]as?|giorn[oi]|dag(en)?)$/i],
+  ['seconds', 604800, /^(weeks?|wochen?|semaines?|semanas?|settiman[ae]|weken)$/i],
+  ['months', 1, /^(months?|monate?n?|mois|mes(es)?|mes[ei]|maand(en)?)$/i],
+  ['months', 12, /^(years?|jahre?n?|ans?|années?|años?|ann[oi]|jaar|jaren)$/i],
+];
+
+// The names of days and months in the same languages. Code prints them in English, also as "Fri Feb 14 2025".
+const nameThem = (count, dateOf, options) => new Map(['en', 'de', 'fr', 'es', 'it', 'pt', 'nl'].flatMap((language) => (
+  Array.from({ length: count }, (_, i) => [dateOf(i).toLocaleDateString(language, options).toLowerCase(), i]))));
+const DAYS = nameThem(7, (i) => new Date(2024, 8, 1 + i), { weekday: 'long' });
+const MONTHS = nameThem(12, (i) => new Date(2024, i, 1), { month: 'long' });
+for (const month of 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ')) MONTHS.set(month, [...MONTHS.keys()].findIndex((name) => name.startsWith(month)));
+
+// Roots, multiples of π, and sizes put together from two units, such as 5 feet 11 inches.
+const UNCLEAR = /[π√]|\\(pi|sqrt)\b|\d\s?['′’]\s?\d\d?\s?["″”]|\d\s?(feet|foot|ft|yards?|miles?|stone|pounds?|lbs?|dollars?|euros?|cups?|gallons?|quarts?|pints?|k?m|kg|l)\b\.?(,|\s|and)*\d/i;
+
+// ---------------------------------------------------------------- another result
+
+/**
+ * True when an answer gives another day, time or number than the code that was run for it. What is repeated
+ * from the question or belongs to a block of code does not count. Single digits are often written as words,
+ * so when the code printed nothing longer, no numbers are compared.
+ */
+export function contradicts(outputs, answer, question) {
+  const [output, text, asked] = [outputs.join('\n'), withoutListNumbers(answer), question].map(plain);
+  const differs = (find) => {
+    const [printed, given, known] = [output, text, asked].map((where) => [...new Set(find(where))]);
+    return printed.length === 1 && !given.some((one) => isSameName(one, printed[0])) && given.filter((one) => !known.some((other) => isSameName(one, other))).length === 1;
+  };
+  const rest = withoutTimes(output);
+  if (differs(weekdays) || (!/\d/.test(rest) && differs(times)) || (!/\d/.test(withoutDates(rest)) && differs(dates))) return true;
+  if (!numbers(rest).some((number) => short(number).length > 1)) return false;
+  if (shareNumber(text, output, asked) || UNCLEAR.test(text) || durations(text).some(({ mixed }) => mixed)) return false;
+  const known = [...numbers(asked), ...pieces(asked)].map(short);
+  return numbers(withoutTimes(withoutCode(text))).map(short).some((digits) => digits && !known.includes(digits));
+}
+
+function shareNumber(text, output, asked) {
+  const single = numbers(asked).filter((number) => /^\d$/.test(number)); // The 2 of "2 days" is not 2,005,200 rounded.
+  const these = [...without(single, numbers(text)), ...without(meant(asked), meant(text))];
+  const those = [...numbers(output), ...meant(output)];
+  const whole = those.filter((one) => /\d\.\d/.test(one)).flatMap((one) => [Math.floor(one), Math.ceil(one)]); // 17.17 boxes may be 18, or 17.
+  if (these.some((one) => whole.includes(Number(one)) || those.some((other) => looksSame(one, other)))) return true;
+  const parts = pieces(output).map(short); // "120,345" may also be two numbers.
+  return pieces(text).some((piece) => parts.includes(short(piece)));
+}
+
+/** What the numbers of a text also say: 1/8 is 0.125, "12% more" is 1.12 times as much, and 2 hours and 15 minutes are 135 minutes. */
+function meant(text) {
+  const shares = [...text.matchAll(new RegExp(String.raw`(\d+(?:[.,]\d+)?)${PERCENT}`, 'gi'))].map(([, share]) => Number(share.replace(',', '.')));
+  return [
+    ...[...text.matchAll(/(\d+)\s*\/\s*(\d+)(?![\d$)\\\s]*[=≈])/g)].map(([, a, b]) => a / b), // Before "=" it is not a result.
+    ...shares.flatMap((share) => [100 + share, 100 - share]),
+    ...durations(text).flatMap(({ means }) => means.map(({ value }) => value)),
+  ].filter(Number.isFinite).map((value) => String(Number(value.toPrecision(15))));
+}
+
+/**
+ * The same number, also when one of the two is rounded, or is a share or a million times as much: 0.125 is
+ * 12.5%, and 1,234,567 is about 1.2 million.
+ */
+function looksSame(one, other) {
+  const [these, those] = [one, other].map((number) => (number.includes('.') ? number.replace(/^[0.]+|\./g, '') : short(number))); // 400.00 is not 397.80 rounded, but 400 may be.
+  const [a, b] = [Number(`0.${these}`), Number(`0.${those}`)];
+  const near = (digits) => 0.50001 * 10 ** -Math.max(2, digits);
+  return Math.abs(a - b) <= near(Math.min(these.length, those.length))
+    || Math.abs(a * 10 - b) <= near(these.length - 1) || Math.abs(b * 10 - a) <= near(those.length - 1); // 99.96 may become 100.
+}
+
+// ---------------------------------------------------------------- the same result
+
+/**
+ * True when an answer ends with what code printed last, and has all the other results as well. The end is what
+ * is in bold, or else the last line, as far as it says more than the question. With `before`, the answer must
+ * not end with what that said instead.
+ */
+export function confirms(output, answer, question, before = '') {
+  const [printed, given, asked, earlier] = [withoutRounding(output), withoutListNumbers(withoutCode(answer)), question, withoutListNumbers(withoutCode(before))].map(plain);
+  const explained = output.match(/\(In get(Day|Month)\(\), .+?\.\)/g) ?? []; // Added by code-check.js. The names count, not the numbers.
+  const known = resultsIn([asked, ...explained.map((note) => note.replace(/\p{L}/gu, ''))].join('\n'));
+  const isWritten = ({ written }) => written.every((one) => known.some((other) => other.written.includes(one)));
+  const isMeant = (one) => known.some((other) => agree(one, other, isExactly));
+  // "How many minutes are 2 hours?" already says the result in another way. Then that is news as well.
+  const isConverted = resultsIn(printed).every(isMeant) && !resultsIn(printed).every(isWritten);
+  const newIn = (text) => resultsIn(text).filter((one) => !isWritten(one) && (isConverted || !isMeant(one)));
+  const results = newIn(printed);
+  const last = results.length > 1 ? printed.split('\n').map(newIn).findLast((found) => found.length) ?? results : results;
+
+  const isResult = (one) => results.some((other) => agree(one, other));
+  const saidIn = (text) => resultsIn(text).filter((one) => !isWritten(one) && (isResult(one) || !isMeant(one)));
+
+  // "The 40 cm pizza is cheaper" says nothing new. It is a choice, and the code has to make the same one.
+  const choiceOf = (parts, find) => {
+    const end = parts.findLast((part) => resultsIn(part).length) ?? '';
+    return find(end).length ? [] : resultsIn(end);
+  };
+  const chosen = choiceOf(boldIn(given).some((part) => resultsIn(part).length) ? boldIn(given) : given.split('\n'), saidIn);
+  if (chosen.length) {
+    const made = choiceOf(printed.split('\n'), newIn);
+    const isIn = (these) => (one) => these.some((other) => agree(one, other, isExactly));
+    if (!made.length || !chosen.every(isIn(made)) || !made.every(isIn(chosen))) return false;
+    if (!results.length) return true;
+  }
+
+  const endOf = (text) => {
+    const isNews = (part) => saidIn(part).length > 0;
+    const bold = boldIn(text).filter(isNews);
+    const end = bold.length ? bold : text.split('\n').filter(isNews).slice(-1);
+    return end.flatMap((part) => saidIn([part.split(EQUALS).at(-1), part].find(isNews))); // Of "64 - 9.6 = 54.4" only the 54.4.
+  };
+  const [all, end] = [resultsIn(given), endOf(given)];
+  return end.some((one) => last.some((other) => agree(one, other))) && (!isConverted || end.every(isResult))
+    && results.every((one) => !all.some(({ kind }) => kind === one.kind) || all.some((other) => agree(one, other)))
+    && !end.some((one) => !isResult(one) && endOf(earlier).some((other) => agree(one, other)));
+}
+
+const boldIn = (text) => [...text.matchAll(/\*\*(.+?)\*\*/g)].map(([, part]) => part);
+const EQUALS = /[=≈]|\\approx\b/;
+
+/** True when a text has a calculation in it, such as "28 × 1.35 = 37.80" or "Total = 28 × 1.35". Ranges, as in "2–3 cups = 600 ml", and 3 × 10^8 are none. */
+export function calculates(text) {
+  const lines = plain(withoutCode(text)).replace(/`[^`\n]*`/g, '').replace(/(×|\*|·|\\times|\\cdot)\s*10\s*(\^|[⁻⁰¹²³⁴-⁹])/g, ' ').split('\n');
+  return lines.some((line) => {
+    const sides = line.split(EQUALS);
+    const between = (side) => side.slice(side.search(/\d/), side.search(/\d\D*$/)); // From the first number to the last one.
+    return sides.length > 1 && sides.some((side) => /[+×÷*/·−]|\s[–-]\s|\\(times|div|cdot)\b|\}\{/.test(between(side)));
+  });
+}
+
+/** Everything in a text that can be a result: what is written, and all that it can mean. 15% is 15 or 0.15, and 2:15 may be 135 minutes. */
+function resultsIn(text) {
+  const found = [
+    ...weekdays(text).map((day) => ({ kind: 'day', written: [day], means: [day] })),
+    ...dates(text).map((date) => ({ kind: 'date', written: [date], means: [date] })),
+  ];
+  const add = (written, means) => found.push({ kind: 'number', written: written.map(Number), means });
+  let rest = withoutDates(text);
+  for (const [all, hour, minute = 0] of rest.matchAll(TIME)) add([hour, minute], [...times(all), ...lengths('seconds', hour * 3600 + minute * 60, 60)]);
+  rest = withoutTimes(rest);
+  for (const { written, means, start, end } of durations(rest).reverse()) {
+    add(written, means);
+    rest = `${rest.slice(0, start)} ${rest.slice(end)}`;
+  }
+  rest = rest.replace(/(\d+)\s*\/\s*(\d+)/g, (all, a, b) => {
+    add([a, b], [{ value: a / b, unit: 1e-9 }]);
+    return ' ';
+  });
+  for (const { 0: all, 1: whole, 2: part, index } of rest.matchAll(NUMBER)) {
+    const means = [measure(whole, part)];
+    const written = [means[0].value];
+    if (!part && /^\d{1,3}[.,]\d{3}$/.test(whole)) means.push(measure(...whole.split(/[.,]/))); // 1.234 can be either.
+    const after = rest.slice(index + all.length);
+    if (new RegExp(`^${PERCENT}`, 'i').test(after)) means.push(...means.map(({ value, unit }) => ({ value: value / 100, unit: unit / 100 })));
+    if (/^\s?(million(en|s)?|mio|millones|milioni)\b/i.test(after)) means.push(...means.map(({ value, unit }) => ({ value: value * 1e6, unit: unit * 1e6 })));
+    add(written, means);
+  }
+  return found;
+}
+
+/** A number, and how much its last digit is worth. */
+const measure = (whole, part = '') => ({ value: Number(`${whole.replace(/\D/g, '')}.${part}`), unit: 10 ** -part.length });
+
+const agree = (one, other, isSame = isAbout) => one.means.some((a) => other.means.some((b) => (typeof a === 'string' || typeof b === 'string' ? isSameName(a, b) : isSame(a, b))));
+
+const isSameName = (one, other) => typeof one === typeof other && (one.endsWith(other) || other.endsWith(one)); // A date may be without its year.
+const isExactly = (one, other) => Math.abs(one.value - other.value) < Math.min(one.unit, other.unit) * 0.999999;
+
+/**
+ * The same number as far as both are written out: 11.142857 is 11.14, but 397.80 is not 400. And 17.17 boxes may be 18,
+ * or 17. Small numbers are far apart, though: 2.1 is not 3, and 21:57 is not one day.
+ */
+function isAbout(one, other) {
+  const [off, unit] = [Math.abs(one.value - other.value), Math.max(one.unit, other.unit)];
+  const near = Math.min(one.near ?? 0.1, other.near ?? 0.1, unit === 1 ? 0.1 : 0.03) * Math.max(one.value, other.value);
+  return off <= near * 1.000001 && (off <= unit * 0.500001 || (unit === 1 && off < 0.999999));
+}
+
+// ---------------------------------------------------------------- code that fits the question
+
+// What everybody calculates with: days, hours, angles, °F, ounces to a pound, feet to a mile, bytes and so on.
+const USUAL = new Set([
+  14, 15, 16, 24, 28, 29, 30, 31, 32, 52, 60, 64, 90, 128, 180, 256, 360, 365, 366, 512, 1024, 1440, 1609, 1760,
+  3600, 5280, 10080, 60000, 86400, 604800, 3600000, 86400000, 299792458,
+]);
+
+// Parts of a whole, π, g, °F and K, and what an inch, a foot, a yard, a mile, an ounce, a pound, a stone, a gallon, a pint, a cup
+// and so on are in metric units. Code has them rounded, the other way round, or a hundred or thousand times as large.
+const FACTORS = [
+  0.25, 0.5, 0.75, 1.5, 365.25, Math.PI, 9.80665, 1.8, 273.15, 2.54, 30.48, 91.44, 1.609344, 1.852, 28.3495231, 453.59237, 6.35029318,
+  3.78541178, 4.54609, 568.26125, 473.176473, 236.588236, 29.5735296, 4.184,
+].flatMap((factor) => [factor, 1 / factor]);
+const SCALES = [1, 100, 1000, 1e6, 1e9].flatMap((scale) => [scale, 1 / scale]); // 15% is 0.15, and 2 million is 2,000,000.
+
+/** Whether a question has something to calculate with: a number, or words in quotation marks. */
+export const hasInput = (question) => /\d|(?<![\p{L}\d])["“”„«»‘'`](?=\S)[^"“”«»’'`\n]{2,}["“”«»’'`](?!\p{L})/u.test(question);
+
+/**
+ * True when code works with the numbers or words of a question and has no numbers of its own making. A model
+ * that is asked to explain something makes up an example, and what comes out of that proves nothing. The
+ * numbers of the `chat` before the question may be used as well.
+ */
+export function fitsQuestion(tree, question, chat = '') {
+  const [asked, said] = [question, `${question}\n${chat}`].map(valuesIn);
+  const nodes = [...nodesOf(tree)];
+  const literals = (nodes) => nodes.filter(({ type }) => type === 'Literal' || type === 'TemplateElement').map(({ value }) => value?.cooked ?? value);
+  const dates = nodes.filter(({ type, callee }) => type === 'NewExpression' && callee.name === 'Date').flatMap((node) => node.arguments); // Often today, to have a time of day.
+  if (literals(nodes.filter((node) => !dates.includes(node))).some((value) => typeof value === 'number' && !isUsual(value) && !isPart(value, said))) return false;
+  if (asked.length && asked.every((number) => number >= 1900 && number < 2100)) return true; // February 2025 has 28 days, so code for that can do without the 2025.
+  const words = squeeze(question);
+  return literals(nodes).some((value) => (typeof value === 'number'
+    ? value !== 0 && isPart(value, asked)
+    : typeof value === 'string' && (valuesIn(value).some((one) => asked.includes(one)) || (squeeze(value).length > 2 && words.includes(squeeze(value))))));
+}
+
+const isUsual = (number) => (Number.isInteger(number) && number <= 12) || USUAL.has(number) || /^(10+|0\.0*1)$/.test(number)
+  || Math.abs(number - new Date().getFullYear()) <= 5 || (!Number.isInteger(number) && isMade(number, FACTORS, 0.5));
+
+/** True for one of the numbers in `known`, and for what remains when a share is taken away or added: 15% less is 0.85 times as much. */
+const isPart = (number, known) => isMade(number, known) || (number < 2 && isMade(Math.abs(1 - number), known.map((one) => one / 100)));
+
+/** True when a number is one of `known`, or a hundred, a thousand or a million times as much or as little. It may be `off` by so much of its last digit. */
+const isMade = (number, known, off = 0.001) => {
+  const unit = 10 ** -(String(number).split('.')[1]?.length ?? 0);
+  return known.some((one) => SCALES.some((scale) => Math.abs(one * scale - number) <= off * unit + number * 1e-9));
+};
+
+const squeeze = (text) => text.toLowerCase().replace(/\s/g, '');
+
+/** All that the numbers of a text can be: 19:40 has 19 and 40 in it, and 1.234 may be 1234. */
+const valuesIn = (text) => [...numbers(plain(text)), ...pieces(plain(text))].flatMap((number) => [number, ...number.split('.')]).filter(Boolean).map(Number);
+
+// ---------------------------------------------------------------- reading a text
+
+/** Writes numbers in one way: 2⅔ and $2\frac{2}{3}$ become 2.666…, 1{,}250 becomes 1,250, and 2h15 becomes 2:15. */
+function plain(text) {
+  return text
+    .replace(/T00:00:00(\.0+)?Z?/g, '') // Code prints this after a day.
+    .replace(/(?<=-\d\d)T(\d\d:\d\d)(:\d\d)?(\.\d+)?Z?/g, ' $1')
+    .replace(/\\[dt]?frac\s*\{(\d+)\}\s*\{(\d+)\}/g, ' $1/$2')
+    .replace(/[¼-¾⅐-⅞]/g, (sign) => ` ${sign.normalize('NFKC').replace('⁄', '/')}`)
+    .replace(/(?<=\d)(\{,\}|\\[,;:! ])\s*(?=\d)/g, (sign) => (sign === '{,}' ? ',' : ' '))
+    .replace(/(?<![\d/.,])(\d+)\s+(\d\d?)\/(\d\d?)(?![\d/])/g, (all, whole, a, b) => (Number(a) < Number(b) ? String(Number(whole) + a / b) : all))
+    .replace(/(?<=\d) and (a half|a quarter|three quarters)\b/gi, (all, part) => ({ 'a half': '.5', 'a quarter': '.25' })[part.toLowerCase()] ?? '.75')
+    .replace(/(?<!\d)(\d\d?)\s?h\s?([0-5]\d)(?!\d|\s*\p{L})/gu, '$1:$2');
+}
+
+const withoutCode = (text) => text.replace(/```[\s\S]*?(```|$)/g, '');
+const withoutListNumbers = (text) => text.replace(/^\s*(#+\s*)?\d+[.)]\s/gm, '');
+const withoutTimes = (text) => text.replace(TIME, ' ');
+const without = (known, list) => list.filter((one) => !known.some((other) => Number(one) === Number(other)));
+
+/** The days of the week in a text as "day 5", also in "Fri Feb 14 2025". Days that come back, as in "on Fridays", do not count. */
+function weekdays(text) {
+  const words = [...text.matchAll(/\p{L}+(-feira)?/gu)].map(([word]) => DAYS.get(word.toLowerCase()));
+  const short = [...text.matchAll(/\b(Sun|Mon|Tue|Wed|Thu|Fri|Sat)(?=,? ([A-Z][a-z]{2} \d|\d\d? [A-Z][a-z]{2}\b))/g)].map(([day]) => [...DAYS.keys()].findIndex((name) => name.startsWith(day.toLowerCase())));
+  return [...words, ...short].filter((day) => day !== undefined).map((day) => `day ${day}`);
+}
+
+// 2025-02-13, 13.02.2025, 2/13/2025 or 13/2/2025, 13 February 2025, and February 13th, 2025.
+const DATES = [
+  [/(?<!\d)(\d{4})-(\d\d?)-(\d\d?)(?!\d)/g, (year, month, day) => [[year, month - 1, day]]],
+  [/(?<![\d.])(\d\d?)\.\s?(\d\d?)\.\s?(\d{4})(?!\d)/g, (day, month, year) => [[year, month - 1, day]]],
+  [/(?<![\d/])(\d\d?)\/(\d\d?)\/(\d{4})(?![\d/])/g, (a, b, year) => [[year, a - 1, b], [year, b - 1, a]]],
+  [/(?<!\d)(\d\d?)(?:st|nd|rd|th|er|º|\.)?\s+(?:of\s+|de\s+)?(\p{L}{3,})\b\.?(?:,?\s+(?:de\s+)?(\d{4})(?!\d))?/gu, (day, name, year) => [[year, MONTHS.get(name.toLowerCase()), day]]],
+  [/(?<!\p{L})(\p{L}{3,})\.?\s+(\d\d?)(?:st|nd|rd|th)?(?![\d:]|[.,]\d)(?:,?\s+(\d{4})(?!\d))?/gu, (name, day, year) => [[year, MONTHS.get(name.toLowerCase()), day]]],
+];
+
+/** The dates in a text as "2025-1-13", or as "-1-13" when there is no year. The months count from 0. */
+function dates(text) {
+  const found = [];
+  readDates(text, found);
+  return found;
+}
+
+const withoutDates = (text) => readDates(text, []);
+
+function readDates(text, found) {
+  return DATES.reduce((rest, [pattern, read]) => rest.replace(pattern, (all, ...match) => {
+    const dates = read(...match.slice(0, 3)).filter(([, month, day]) => month >= 0 && month < 12 && day >= 1 && day <= 31);
+    found.push(...dates.map(([year = '', month, day]) => `${year}-${month}-${Number(day)}`));
+    return dates.length ? ' ' : all;
+  }), text);
+}
+
+/** The times of day in a text as "3:15". 15:15 and 3:15 are the same here, because "pm" is often left out. */
+const times = (text) => [...text.matchAll(TIME)].map(([, hour, minute = '00']) => `${hour % 12}:${minute}`);
+
+/** The numbers in a text as JavaScript would write them, but with the zeros at the end: "1,250.00" becomes "1250.00". */
+const numbers = (text) => [...text.matchAll(NUMBER)].map(([, whole, part]) => whole.replace(/\D/g, '') + (part ? `.${part}` : ''));
+const pieces = (text) => text.match(/\d+(?:\.\d+)?/g) ?? [];
+
+/** The digits that matter: "1250" and "0.0125" both give "125". */
+const short = (number) => number.replace(/\D/g, '').replace(/^0+|0+$/g, '');
+
+/** The lengths of time in a text, such as "2 hours and 15 minutes". Those with months and days are mixed: they have no exact number. */
+function durations(text) {
+  const found = [];
+  for (const { 0: all, 1: amount, 2: word, index } of text.matchAll(/(\d[\d.,]*(?<=\d))[\s-]*(\p{L}+)\.?/gu)) {
+    const [kind, size] = UNITS.find(([,, name]) => name.test(word)) ?? [];
+    if (!kind) continue;
+    const [[, whole, part]] = amount.matchAll(NUMBER);
+    const { value, unit } = measure(whole, part);
+    const last = found.at(-1);
+    const goesOn = last && /^[\s,]*((and|und|et|y|e|en|&)\s+)?((about|around|etwa)\s+)?$/i.test(text.slice(last.end, index));
+    if (goesOn) last.mixed ||= last.kind !== kind;
+    if (!goesOn || last.kind !== kind) found.push({ kind, value: 0, written: [], mixed: Boolean(goesOn), start: index });
+    const now = found.at(-1);
+    now.written.push(value);
+    Object.assign(now, { value: now.value + value * size, unit: unit * size, size, end: index + all.length });
+  }
+  return found.map((one) => ({ ...one, means: lengths(one.kind, one.value, one.unit, one.size) }));
+}
+
+/** A length of time in all the units of its kind. In others than its `own` one, only little can be rounded. */
+const lengths = (kind, value, unit, own) => UNITS.filter(([of]) => of === kind)
+  .map(([, size]) => ({ value: value / size, unit: unit / size, near: size === own ? 0.1 : 0.02 }));

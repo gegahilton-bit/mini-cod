@@ -14,7 +14,12 @@ test('the tag under an answer only claims what was checked', () => {
   const ran = { type: 'code', ok: true, computed: true, output: '32.256000000000004' };
   assert.equal(describeCheck({ ...plain, parts: [ran] }).kind, 'pass');
   assert.equal(describeCheck({ ...plain, parts: [ran], mismatch: true }).kind, 'fail', 'an answer that says something else than the code');
-  assert.match(describeCheck({ ...plain, parts: [ran], corrected: true }).more[0], /so the model wrote it again/);
+  assert.match(describeCheck({ ...plain, parts: [ran] }).more[0], /^The code above was run before the answer was given\. Look/);
+  assert.match(describeCheck({ ...plain, parts: [ran], again: 'corrected' }).more[0], /^At first .* so the model wrote it again\. Look/);
+  assert.match(describeCheck({ ...plain, parts: [ran], again: 'confirmed' }).more[0], /^The code above was written without looking at the answer, and both give the same result\. Look/);
+  assert.match(describeCheck({ ...plain, parts: [ran, ran], again: 'confirmed' }).more[0], /^The last code above was written without/);
+  assert.equal(describeCheck({ ...plain, parts: [ran, ran], again: 'undecided' }).kind, 'partly', 'programs that do not confirm the answer');
+  assert.equal(describeCheck({ ...plain, parts: [ran, ran], again: 'undecided', mismatch: true }).kind, 'fail');
   assert.equal(describeCheck({ ...plain, parts: [{ ...ran, ok: false }] }).kind, 'none', 'code that failed proves nothing');
   const printed = describeCheck({ ...plain, parts: [{ ...ran, computed: false }] });
   assert.equal(printed.kind, 'none', 'code that only prints a finished answer proves nothing');

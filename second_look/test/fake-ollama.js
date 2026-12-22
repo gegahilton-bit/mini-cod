@@ -78,13 +78,19 @@ function reply({ messages, tools }) {
     if (asked.includes('Broken')) return [change('more.onclick = () => { count(); };', 'more.onclick = () => { more.textContent = ++n; };')];
     return [fence(PAGES.fixed)]; // Not what was asked for, but good enough.
   }
-  if (last.role === 'tool') return [/\b(differ|slip)\b/i.test(asked) ? 'The result is 45.' : `The result is ${last.content}.`];
-  if (asked.startsWith('Your answer does not give the same result')) return [/\bslip\b/i.test(messages[1].content) ? 'Sorry, the result is **42**.' : 'The result is 45.'];
+  const isWrong = (text) => text.startsWith('Your result is wrong.');
+  const question = messages.findLast(({ role, content }) => role === 'user' && !isWrong(content))?.content ?? '';
+  const isSlip = /\bslip\b/i.test(question);
+  if (system.startsWith('You write short JavaScript programs')) return [`\`\`\`javascript\nconsole.log(${/\b(head|miscount)\b/i.test(question) ? '28 * 1.35' : '7 * 6'});\n\`\`\``];
+  if (isWrong(asked)) return [isSlip ? 'The result is **42**.' : /\bmiscount\b/i.test(question) ? 'That is 28 × 1.35 = 37.80 in all.' : 'The result is 45.'];
+  if (last.role === 'tool') return [isSlip || /\bdiffer\b/i.test(question) ? 'The result is 45.' : `The result is ${last.content}.`];
   if (asked === 'Please write your answer now.') return ['']; // Asked for when the first answer was empty.
-  const word = /\b(sum|guess|differ|slip|markdown|page|broken|hopeless|late|dead|boxes|slow|think|untagged|fail|lost|cut|again|memory|empty|echo|picture)\b/i.exec(asked)?.[1].toLowerCase();
+  const word = /\b(sum|guess|head|miscount|differ|slip|markdown|page|broken|hopeless|late|dead|boxes|slow|think|untagged|fail|lost|cut|again|memory|empty|echo|picture)\b/i.exec(asked)?.[1].toLowerCase();
   switch (word) {
     case 'sum': return tools ? runs('const a = 86.4 * 1.12 / 3;\nconsole.log(a.toFixed(2))') : ['About 32.'];
     case 'guess': return runs('console.log("Canberra");');
+    case 'head': return ['That is 28 × 1.35 = 37.80 in all.'];
+    case 'miscount': return ['That is 28 × 1.35 = 38.70 in all.'];
     case 'differ':
     case 'slip': return runs('console.log(6 * 7);');
     case 'markdown': return [MARKDOWN];

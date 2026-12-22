@@ -229,13 +229,19 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
     assert.match(await (await ask('Let it differ')).locator('.tag').innerText(), /The answer gives a different result than the code/);
   });
 
-  test('an answer that does not agree with the code is written again', async () => {
-    const reply = await ask('Make a slip');
-    assert.match(await reply.locator('.tag').innerText(), /Worked out with code/);
-    assert.equal(await reply.locator('.prose').innerText(), 'Sorry, the result is 42.');
-    assert.match(await reply.locator('.tag').textContent(), /At first the answer gave a different result than the code, so the model wrote it again/);
+  test('sums that do not agree with the code, or were done without it, get a second look', async () => {
+    const slip = await ask('Make a slip with 6 times 7');
+    assert.match(await slip.locator('.tag').textContent(), /Worked out with code.*At first the answer gave another result than the code above, so the model wrote it again/s);
+    assert.equal(await slip.locator('.prose').innerText(), 'The result is 42.');
+
+    const head = await ask('Do 28 times 1.35 in your head');
+    assert.match(await head.innerText(), /Ran code[\s\S]*That is 28 × 1\.35 = 37\.80 in all\.[\s\S]*Worked out with code/);
+    assert.match(await head.locator('.tag').textContent(), /The code above was written without looking at the answer, and both give the same result/);
+
+    const wrong = await ask('Now miscount 28 times 1.35');
+    assert.equal(await wrong.locator('.prose').innerText(), 'That is 28 × 1.35 = 37.80 in all.');
     await page.reload();
-    assert.match(await page.locator('.reply').textContent(), /the result is 42\.[\s\S]*Worked out with code[\s\S]*wrote it again/, 'it is still said after a reload');
+    assert.match(await page.locator('.reply').last().textContent(), /37\.80 in all\.[\s\S]*so the model wrote it again/, 'it is still said after a reload');
   });
 
   test('a broken page is found, sent back and shown fixed', async () => {
@@ -594,12 +600,16 @@ ${code}
     assert.match(await reply.locator('.aside-text').textContent(), /^Two and two make four\.\s*$/);
   });
 
-  test('code can use variables it has not declared', async () => {
-    const result = await page.evaluate(async () => {
+  test('code can use variables it has not declared, and numbers are printed as they are', async () => {
+    const outputs = await page.evaluate(async () => {
       const { Runner } = await import('/js/runner.js');
-      return new Runner().run('lines = [1, 2]; size = 3; number = 4; lines.length + size + number');
+      const runner = new Runner();
+      const codes = ['lines = [1, 2]; size = 3; number = 4; lines.length + size + number', 'console.log(0.1 + 0.2)', '[0.5, 1e21, -0, 1 / 3]'];
+      const results = [];
+      for (const code of codes) results.push((await runner.run(code)).output);
+      return results;
     });
-    assert.equal(result.output, '9');
+    assert.deepEqual(outputs, ['9', '0.30000000000000004\n(0.30000000000000004 is 0.3, apart from the tiny rounding errors that computers make.)', '[0.5, 1e+21, 0, 0.3333333333333333]']);
   });
 
   test('code gets the same day of the week west and east of London', async () => {

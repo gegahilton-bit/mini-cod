@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as acorn from '../app/vendor/acorn.js';
 import { answer, newReply, systemPrompt, textOf } from '../app/js/assistant.js';
-import { contradicts, provesSomething } from '../app/js/code-check.js';
+import { provesSomething, withoutRounding } from '../app/js/code-check.js';
 import { costOf, fitMessages } from '../app/js/context.js';
 import { EngineError } from '../app/js/engines.js';
 import { codeFrom, prepareCode } from '../app/js/runner.js';
@@ -605,55 +605,6 @@ test('code that only prints a finished answer is told apart from real work', () 
   ]) assert.equal(computed(code), true, code);
 });
 
-test('an answer that says something else than the code is found', () => {
-  for (const [output, text, question = 'How much is it?'] of [
-    ['32.256', 'That is £28.80 each.'],
-    ['859', 'The number is 3543.'],
-    ['442450701', 'The answer is 442,252,701.'],
-    ['5400', 'It takes about 5 hours.'],
-    ['95.2', 'About 100.'],
-    ['[120,345]', 'They are 121 and 346.'],
-    ['0.125', 'The chance is 1/6.'],
-    ['Sunday', 'It was a **Wednesday**.'],
-    ['0\n(In getDay(), 0 is Sunday.)', '20 July 1969 was a Wednesday.', 'What day was 20 July 1969?'],
-    ['Sun Jul 20 1969', 'No, it was a Saturday, not a Monday.', 'Was 20 July 1969 a Monday?'],
-  ]) assert.equal(contradicts([output], text, question), true, `${output} | ${text}`);
-  for (const [output, text, question = 'How much is it?'] of [
-    ['32.256000000000004', 'That is £32.26 each.'],
-    ['32.256', 'Rund 32,26 € pro Person.'],
-    ['32.3', 'That is 32.26.'],
-    ['1234567', 'It comes to 1,234,567.'],
-    ['1234567', 'About 1.2 million.'],
-    ['1234567.891', 'Genau 1 234 567,89.'],
-    ['0.175', 'That is 17.5%.'],
-    ['99.96', 'Roughly 100.0 km'],
-    ['99.96', '100'],
-    ['5002', 'About 5,000.'],
-    ['442450701', '48213 × 9177 = 442,450,701'],
-    ['Total: 45\nSteps: 12', 'The total is 45.'],
-    ['120 345', 'They are 120 and 345.'],
-    ['[120,345]', 'They are 120 and 345.'],
-    ['0.16666666666666666', 'The chance is 1/6.'],
-    ['0.1667', 'The chance is $\\frac{1}{6}$.'],
-    ['6', 'There are six of them, or 2 for each of the 3.'],
-    ['Sunday', 'It was a Sunday, 14 days before the 3rd.'],
-    ['Sunday', 'Es war ein Sonntag.'],
-    ['Friday', 'If today is Wednesday, it is Friday in 100 days.', 'Today is Wednesday. What day is it in 100 days?'],
-    ['Friday', 'Yes, that is a Friday, and the day before is a Thursday.', 'Is 5 June 2026 a Friday?'],
-    ['Friday', 'Yes. It comes after Thursday.', 'Is 5 June 2026 a Friday, the day after Thursday?'],
-    ['Sat Jun 22 2024', 'It is 22 June 2024. The office is open from Monday to Friday.'],
-    ['Monday\nFriday', 'The third one is a Wednesday.'],
-    ['7919 is prime', 'Yes, it is.'],
-    ['12', 'That makes twelve.'],
-    ['3486784401 2147483648', '3^20 is larger than 2^31.', 'Which is larger, 3^20 or 2^31?'],
-    ['3486784401', '1. Both were worked out.\n2. The first one is larger.'],
-    ['true', 'Here it is:\n```js\nconst sizes = [120, 345];\n```\nIt works.', 'Write a list of sizes'],
-    ['442450701', 'The result:\n```\n442450701\n```\nThat has 9 digits, or about 28 bits.'],
-  ]) assert.equal(contradicts([output], text, question), false, `${output} | ${text}`);
-  assert.equal(contradicts([], 'It is 4711.', 'What is it?'), false, 'nothing was run');
-  assert.equal(contradicts(['17', '4711'], 'It is 17.', 'What is it?'), false, 'one of several runs');
-});
-
 test('printed numbers for days and months are explained, because they count from 0', () => {
   const explain = (code, output) => prepareCode(acorn, code).explain(output);
   for (const [code, output, note] of [
@@ -676,53 +627,136 @@ test('printed numbers for days and months are explained, because they count from
   ]) assert.equal(explain(code, output), '', code);
 });
 
+test('a number with a tiny rounding error is printed as it is, and explained', () => {
+  const explain = (output) => prepareCode(acorn, 'a * b').explain(output);
+  const why = 'apart from the tiny rounding errors that computers make.)';
+  for (const [output, note] of [
+    ['0.30000000000000004', `(0.30000000000000004 is 0.3, ${why}`],
+    ['Each: 32.256000000000004, all: 96.76800000000001', `(32.256000000000004 is 32.256, 96.76800000000001 is 96.768, ${why}`],
+    ['0.7999999999999998', `(0.7999999999999998 is 0.8, ${why}`],
+    ['99.99999999999986', `(99.99999999999986 is 100, ${why}`],
+    ['11.142857142857142', ''], ['17.166666666666668', ''], ['1628.8946267774416', ''], ['0.125', ''], ['1.0000000001', ''], ['3.141592653589793', ''],
+  ]) assert.equal(explain(output), note, output);
+  assert.equal(withoutRounding(`0.30000000000000004\n${explain('0.30000000000000004')}`), '0.30000000000000004');
+});
+
 test('code that printed nothing of use proves nothing', () => {
   for (const output of ['', '\n', 'NaN', 'undefined\nNaN', 'null', '[object Object]', '-Infinity']) assert.equal(provesSomething(output), false, output);
   for (const output of ['0', 'false', 'Sunday', 'Total: NaN of 3', '[ 1, 2 ]']) assert.equal(provesSomething(output), true, output);
 });
 
-test('an answer that differs from the code is written again, and the new one has to agree', async () => {
+/** Runs code as the sandbox does. Code without a calculation proves nothing. */
+const calculate = async (code) => {
+  try {
+    return { ok: true, output: String(eval(code)), ms: 1, computed: /\*/.test(code) };
+  } catch (error) {
+    return { ok: false, output: String(error), ms: 1 };
+  }
+};
+const program = (code) => [text(`${'```'}javascript\n${code}\n${'```'}`)];
+
+test('an answer that differs from the code is checked with another program', async () => {
   const sum = (...answers) => {
     const engine = script([call('6 * 7')], ...answers.map((said) => (typeof said === 'string' ? [text(said)] : said)));
-    return { engine, reply: ask(engine, { question: 'How much is it?', run: async () => ({ ok: true, output: '42', ms: 1, computed: true }) }) };
+    return ask(engine, { question: 'How much is 6 times 7?', run: calculate }).then((reply) => ({ ...reply, requests: engine.requests }));
   };
-  const state = async ({ reply }) => { const { status, mismatch, corrected, activity, parts } = await reply; return [status, mismatch, corrected, activity, kinds({ parts }), parts.at(-1).text]; };
+  const state = ({ requests, status, mismatch, again, activity, parts }) => [requests.length, status, mismatch, again, activity, kinds({ parts }), parts.at(-1).text];
 
-  const right = sum('It is 42.');
-  assert.deepEqual(await state(right), ['done', false, false, '', 'code,text', 'It is 42.']);
-  assert.equal(right.engine.requests.length, 2, 'nothing to correct');
+  assert.deepEqual(state(await sum('It is 42.')), [2, 'done', false, '', '', 'code,text', 'It is 42.'], 'nothing to check');
 
-  const slip = sum('It is 45.', 'Sorry, it is **42**.');
-  assert.deepEqual(await state(slip), ['done', false, true, '', 'code,text', 'Sorry, it is **42**.']);
-  const { messages, tools, limit } = slip.engine.requests[2];
-  assert.deepEqual(messages.map(({ role }) => role), ['system', 'user', 'assistant', 'tool', 'assistant', 'user']);
-  assert.equal(messages[4].text, 'It is 45.');
-  assert.match(messages[5].text, /not give the same result as the code.*write the whole answer again/);
-  assert.equal(tools.length, 0);
-  assert.ok(limit > 10000);
+  const slip = await sum('It is 45.', program('7 * 6'), '**42**');
+  assert.deepEqual(state(slip), [4, 'done', false, 'corrected', '', 'code,code,text', '**42**']);
+  const [, , wish, correction] = slip.requests;
+  assert.match(wish.messages[0].text, /^You write short JavaScript programs .* write only: no result$/);
+  assert.deepEqual(wish.messages.slice(1).map(({ role, text }) => [role, text]), [['user', 'How much is 6 times 7?']], 'it is not shown what was there before');
+  assert.deepEqual([wish.think, wish.tools], [false, []]);
+  assert.deepEqual(correction.messages.map(({ role }) => role), ['system', 'user', 'assistant', 'tool', 'assistant', 'user']);
+  assert.equal(correction.messages[4].text, 'It is 45.');
+  assert.match(correction.messages[5].text, /This code gives the right one:\n```javascript\n7 \* 6\n```\nIt prints:\n42\n\nWrite the whole answer again/);
 
-  for (const [what, second] of [
-    ['the same again', 'It is 45.'], ['another wrong one', 'It is 47.'], ['no result at all', 'Sorry about that. It is right now.'], ['nothing', ''],
+  // The answer was right, but the code had only worked out a part of it.
+  assert.deepEqual(state(await sum('Twice, so it is 84.', program('6 * 7 * 2'))), [3, 'done', false, 'confirmed', '', 'code,code,text', 'Twice, so it is 84.']);
+  assert.deepEqual(state(await sum('It is 45.', program('6 * 7'), '**42**')).slice(3), ['corrected', '', 'code,text', '**42**'], 'the same code is not shown twice');
+
+  for (const [what, ...second] of [
+    ['the same again', 'It is 45.'], ['another wrong one', 'It is 47.'], ['no result at all', 'Sorry about that. It is right now.'], ['nothing', '', ''],
+    ['the right number, but not as the result', 'The code gives 42, so it is **45**.'], ['both', 'It was 45, but it is 42.'],
     ['cut off', [text('Sorry, it is 42, because'), end('length')]], ['without end', [text('It is 42 over and over. '.repeat(500))]], ['a failure', new EngineError('unreachable', 'Gone.')],
-  ]) assert.deepEqual(await state(sum('It is 45.', second)), ['done', true, false, '', 'code,text', 'It is 45.'], what);
+  ]) assert.deepEqual(state(await sum('It is 45.', program('6 * 7'), ...second)).slice(1), ['done', true, '', '', 'code,text', 'It is 45.'], what);
+
+  const undecided = await sum('It is 45.', program('6 * 8'), program('6 * 9'), program('6 * 10'));
+  assert.deepEqual(state(undecided), [5, 'done', true, 'undecided', '', 'code,code,code,code,text', 'It is 45.']);
 
   const failed = await ask(script([call('6 * 7')], [text('It is 45.')]), { run: async () => ({ ok: false, output: '42', ms: 1, computed: true }) });
   assert.equal(failed.mismatch, false, 'code that failed is not compared');
+  const open = script([call('6 * 7')], [text('It is 45.')]);
+  const marked = await ask(open, { question: 'How much is it?', run: calculate });
+  assert.deepEqual([open.requests.length, marked.mismatch, marked.again], [2, true, ''], 'a question without numbers says nothing about whether a program fits it');
 });
 
-test('a page is not written again because of a number in it', async () => {
-  const engine = script([call('primes.length')], [text(`Primes up to 97:\n\n${block(page('97'))}`)]);
-  const reply = await ask(engine, { run: async () => ({ ok: true, output: '25', ms: 1, computed: true }), test: async () => report() });
-  assert.deepEqual([reply.status, reply.mismatch, reply.corrected, engine.requests.length], ['done', false, false, 2]);
+test('a result that was worked out without code is checked with a program', async () => {
+  const wrong = 'That is 28 × 1.35 = 38.70 pounds.';
+  const right = 'That is 28 × 1.35 = 37.80 pounds.';
+  let requests;
+  const pens = (turns, options = {}) => {
+    const engine = script(...turns.map((said) => (typeof said === 'string' ? [text(said)] : said)));
+    requests = engine.requests;
+    return ask(engine, { question: 'How much are 28 pens at £1.35?', run: calculate, ...options })
+      .then(({ status, mismatch, again, parts, note }) => [requests.length, status, mismatch, again + note, kinds({ parts }), parts.at(-1).text]);
+  };
+  const [good, other, bad, empty, oops] = ['28 * 1.35', '1.35 * 28', '28 * 1.35 * 2', '38.70', 'oops'].map(program);
+
+  assert.deepEqual(await pens([right, good]), [2, 'done', false, 'confirmed', 'code,text', right], 'the answer stays as it is');
+  assert.deepEqual(await pens([right, [text('Let me see.\n\n```js\n28 * 1.35\n```\n\nThat is it.')]]), [2, 'done', false, 'confirmed', 'code,text', right], 'words around the code');
+  assert.deepEqual(await pens([right, [text('console.log("")\n28 * 1.35')]]), [2, 'done', false, 'confirmed', 'code,text', right], 'code without a frame');
+  assert.deepEqual(await pens([right, good], { model: { ...model, tools: false } }), [2, 'done', false, 'confirmed', 'code,text', right], 'a model that cannot call tools');
+  assert.deepEqual(await pens([wrong, good, other, right]), [4, 'done', false, 'corrected', 'code,code,text', right]);
+  assert.deepEqual(await pens([wrong, good, good, right]), [4, 'done', false, 'corrected', 'code,text', right]);
+  assert.deepEqual(await pens([right, bad, good]), [3, 'done', false, 'confirmed', 'code,code,text', right], 'one program can be wrong');
+  assert.deepEqual(await pens([wrong, good, other, wrong]), [4, 'done', true, 'undecided', 'code,code,text', wrong], 'it is marked');
+  assert.deepEqual(await pens([wrong, good, oops, 'I would rather not.']), [4, 'done', true, 'undecided', 'code,text', wrong], 'one program is enough for that');
+  const more = '28 × 1.35 = 37.80 pounds.\n\nWith the postage, that is 39.90 pounds.';
+  assert.deepEqual(await pens([more, good, good, 'no result']), [3, 'done', false, 'undecided', 'code,text', more], 'not another result, but not confirmed');
+
+  const [made, mixed] = ['200 * 1.5', '28 * 1.35 + 500'].map(program);
+  for (const [program, why] of [[made, 'It has numbers of its own instead of those in the question.'], [mixed, 'It has numbers of its own instead of those in the question.'],
+    [oops, 'It failed: ReferenceError: oops is not defined'], [empty, 'It did not work anything out. It printed: 38.7']]) {
+    assert.deepEqual(await pens([right, program, good]), [3, 'done', false, 'confirmed', 'code,text', right]);
+    const [question, before, wish] = requests[2].messages.slice(1);
+    assert.deepEqual([question.text, before.role, before.text], ['How much are 28 pens at £1.35?', 'assistant', program[0].text]);
+    assert.equal(wish.text, `${why}\n\nWrite the whole program again. It has to work out the answer from the numbers in the question, and print it.`);
+  }
+  for (const [what, count, ...turns] of [
+    ['nothing to work out', 2, 'no result'], ['no useful code', 3, oops, empty], ['made-up numbers', 3, made, made], ['nothing', 2, ''], ['words', 2, 'It is 37.80.'], ['code for nothing', 2, '```js\nconsole.log("no result");\n```'],
+    ['code without end', 2, [text('```js\n28 * 1.35;\n'), end('length')]], ['far too much code', 2, `\`\`\`js\n${Array.from({ length: 400 }, (_, i) => `28 * 1.35 + ${i};`).join('\n')}\n\`\`\``],
+    ['no connection', 2, new EngineError('unreachable', 'Gone.')], ['a limit', 2, Object.assign(new EngineError('limit', 'Enough.'), { turnedDown: true })],
+  ]) assert.deepEqual(await pens([wrong, ...turns]), [count, 'done', false, '', 'text', wrong], what);
+
+  assert.deepEqual(await pens([wrong], { context: 1000 }), [1, 'done', false, '', 'text', wrong], 'no room');
+  assert.deepEqual(await pens([wrong], { run: undefined }), [1, 'done', false, '', 'text', wrong], 'nothing to run code with');
+  assert.deepEqual(await pens([wrong], { question: 'How do I work out what a few pens cost?' }), [1, 'done', false, '', 'text', wrong], 'an example that the model made up');
+  const chat = [{ role: 'user', text: 'A pen costs £1.35.' }, { role: 'assistant', parts: [{ type: 'text', text: 'Good to know.' }] }, { role: 'user', text: 'How much are 28?' }];
+  assert.deepEqual(await pens([right, good], { history: chat }), [2, 'done', false, 'confirmed', 'code,text', right], 'numbers from earlier in the chat');
+  assert.deepEqual(requests[1].messages.slice(1).map(({ text }) => text), ['A pen costs £1.35.', 'Good to know.', 'How much are 28?']);
+  const long = [{ role: 'user', text: 'Tell me a story. '.repeat(400) }, { role: 'assistant', parts: [{ type: 'text', text: 'Once upon a time.' }] }, { role: 'user', text: 'How much are 28 pens at £1.35?' }];
+  assert.deepEqual(await pens([right, good], { history: long }), [2, 'done', false, 'confirmed', 'code,text', right]);
+  assert.deepEqual(requests.map(({ messages }) => messages.length), [4, 2], 'a long chat is not read again');
+  for (const said of ['They cost £37.80.', 'It opened in 1998, with 38 rooms.', `It works:\n\n${block(page('6 × 7 = 42'))}`, 'Use this:\n```js\nconst a = 6 * 7;\n```', 'Then `x = 3 * 4` is 12.']) {
+    assert.deepEqual(await pens([said], { test: async () => report() }), [1, 'done', false, '', 'text', said], said);
+  }
 });
 
-test('a correction can be stopped, and is left out when there is no room or the answer is not complete', async () => {
+test('a check can be stopped, and is left out when the answer is a page or not complete', async () => {
   const run = async () => ({ ok: true, output: '42', ms: 1, computed: true });
   const stop = new AbortController();
-  const stopped = await ask(script([call('6 * 7')], [text('It is 45.')], () => { stop.abort(); return [text('It is 42.')]; }), { run, signal: stop.signal });
-  assert.deepEqual([stopped.status, stopped.mismatch, textOf(stopped)], ['done', true, 'It is 45.']);
-  const cut = await ask(script([call('6 * 7')], [text('It is 45, and'), end('length')]), { run });
+  const question = 'How much is 6 times 7?';
+  const stopped = await ask(script([call('6 * 7')], [text('It is 45.')], () => { stop.abort(); return program('6 * 7'); }), { question, run, signal: stop.signal });
+  assert.deepEqual([stopped.status, stopped.mismatch, stopped.activity, textOf(stopped)], ['done', true, '', 'It is 45.']);
+  const cut = await ask(script([call('6 * 7')], [text('It is 45, and'), end('length')]), { question, run });
   assert.deepEqual([cut.note, cut.mismatch, textOf(cut)], ['cut', true, 'It is 45, and']);
-  const full = await ask(script([call('6 * 7')], [text('It is 45.')]), { run, context: 1000 });
+  const full = await ask(script([call('6 * 7')], [text('It is 45.')]), { question, run, context: 1000 });
   assert.deepEqual([full.status, full.mismatch], ['done', true]);
+  const engine = script([call('primes.length')], [text(`Primes up to 97:\n\n${block(page('97'))}`)]);
+  const made = await ask(engine, { question: 'Show the primes up to 100', run: async () => ({ ok: true, output: '25', ms: 1, computed: true }), test: async () => report() });
+  assert.deepEqual([made.status, made.mismatch, made.again, engine.requests.length], ['done', false, '', 2], 'a number in a page is not a result');
 });

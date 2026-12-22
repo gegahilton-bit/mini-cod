@@ -32,7 +32,8 @@ export function fitMessages({ system, history, context, extra = 0 }) {
   };
 }
 
-function takeNewest(history, budget) {
+/** The newest messages that take no more than `budget` tokens. Returns { messages, dropped, used }. */
+export function takeNewest(history, budget) {
   let start = history.length;
   let used = 0;
   while (start > 0) {

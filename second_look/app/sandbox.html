@@ -13,10 +13,8 @@
   const lines = [];
   let size = 0;
 
-  const number = (value) => String(Number.isInteger(value) || !Number.isFinite(value) ? value : Number(value.toPrecision(15)));
   const show = (value, depth = 0) => {
     if (typeof value === 'string') return depth ? JSON.stringify(value) : value;
-    if (typeof value === 'number') return Object.is(value, -0) ? '0' : number(value);
     if (typeof value === 'function') return `[function ${value.name || 'anonymous'}]`;
     if (value === null || typeof value !== 'object') return String(value);
     if (value instanceof Error) return `${value.name}: ${value.message}`;

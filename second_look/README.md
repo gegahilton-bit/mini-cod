@@ -20,7 +20,7 @@ goes wrong is sent back to the model to be fixed.
 | # | Feature | Where |
 |---|---------|-------|
 | 1 | Runs open models on your computer with [Ollama](https://ollama.com), LM Studio or llama.cpp, or online with the free models of [OpenRouter](https://openrouter.ai) | `engines.js` |
-| 2 | Works out sums, counts and dates with JavaScript in a sandbox, and shows the code | `runner.js`, `code-check.js`, `calendar.js` |
+| 2 | Works out sums, counts and dates with JavaScript in a sandbox, and shows the code. A result that the model worked out in its head gets a second look | `runner.js`, `code-check.js`, `calendar.js`, `compare.js` |
 | 3 | Opens every web page the model writes, uses its buttons and keys, plays it for up to ten minutes in fast motion, and has errors, endless loops, blank screens and dead buttons repaired | `pages.js`, `page-tester.js`, `page-controls.js`, `repair.js`, `patch.js` |
 | 4 | Never leaves you stuck at a limit: a model on your computer can be used as much as you like, and it takes over when the free online requests are used up | `patience.js`, `assistant.js` |
 | 5 | Says under each answer what was checked. Yellow always means "checked" | `check.js` |
@@ -54,8 +54,8 @@ model runs:
 A model on your own computer has no limits. Online, OpenRouter gives a free
 account [50 requests a day and 20 a minute](https://openrouter.ai/docs/api/reference/limits),
 and this app does not get around that. A simple question takes one request, and
-running code or fixing a page takes more. The line under the message box shows how
-many are left. The best of both is an online model with one on your computer in
+running code, checking a result or fixing a page takes more. The line under the
+message box shows how many are left. The best of both is an online model with one on your computer in
 reserve:
 
 * When the minute's requests are used up, the app waits and goes on by itself.
@@ -72,7 +72,8 @@ To use another port, set `PORT`. Chats belong to one address, so each port has i
 question ──► model ──► writes code? ──► sandbox runs it ──► result goes back to the model ──┐
                ▲                                                                            │
                └────────────────────────────────────────────────────────────────────────────┘
-             answer ──► has a web page? ──► opened out of sight and tried ──► no errors ──► shown
+             answer ──► worked out without code, or not what the code gave? ──► checked with a new program
+                    ──► has a web page? ──► opened out of sight and tried ──► no errors ──► shown
                              ▲                        │
                              └── repaired ◄─ up to 3 times ─ errors, with the line they came from
 ```
@@ -82,6 +83,13 @@ question ──► model ──► writes code? ──► sandbox runs it ──
   something. Code that merely prints an answer does not count, and an answer that
   gives a different number or day of the week than the code is marked in red. Dates
   mean days on a calendar here, so they come out the same in every time zone.
+* **A second look** is for results that the model worked out in its head, and for
+  answers that do not agree with the code. The model then writes a program for the
+  question without being shown its answer. If both give the same result, the answer
+  stays. If not, it writes another program, and when two of them agree, it writes the
+  answer again with their result. A program with made-up numbers does not count. The
+  look takes one more request in most cases, and also works with models that cannot
+  call tools.
 * **Pages** run in two nested sandboxed frames. They cannot reach the app, your
   chats or your settings, and can load only a short list of well-known libraries,
   fonts and picture sites. Every loop, and every function that calls itself, gets a

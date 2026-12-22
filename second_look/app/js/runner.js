@@ -39,6 +39,10 @@ function tidy(code) {
   return code.replace(/^\s*```[a-z]*\n([\s\S]*?)\n?```\s*$/i, '$1').trim();
 }
 
+export function parseCode(acorn, code) {
+  return acorn.parse(code, { ecmaVersion: 'latest', sourceType: 'script', locations: true, allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true });
+}
+
 /**
  * Returns { runnable, computed, explain }. In `runnable` the last expression is the result, as in a console,
  * so code that forgets to print still gives an answer. `computed` is false when the code only prints
@@ -48,13 +52,7 @@ function tidy(code) {
 export function prepareCode(acorn, code) {
   let tree;
   try {
-    tree = acorn.parse(code, {
-      ecmaVersion: 'latest',
-      sourceType: 'script',
-      locations: true,
-      allowAwaitOutsideFunction: true,
-      allowReturnOutsideFunction: true,
-    });
+    tree = parseCode(acorn, code);
   } catch (error) {
     if (/import|export/.test(error.message)) throw new Error('Modules cannot be imported here. Use plain JavaScript.');
     const line = code.split('\n')[(error.loc?.line ?? 1) - 1]?.trim() ?? '';
