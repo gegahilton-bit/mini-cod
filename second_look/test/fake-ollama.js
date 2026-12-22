@@ -73,7 +73,7 @@ function reply({ messages, tools }) {
   if (system.startsWith('You fix web pages')) return [asked.includes('Hopeless') ? fence(PAGES.hopeless) : fence(PAGES.fixed)];
   if (last.role === 'tool') return [/\bdiffer\b/i.test(asked) ? 'The result is 45.' : `The result is ${last.content}.`];
   if (asked === 'Please write your answer now.') return ['']; // Asked for when the first answer was empty.
-  const word = /\b(sum|guess|differ|markdown|page|broken|hopeless|late|boxes|slow|think|fail|lost|cut|again|memory|empty|echo|picture)\b/i.exec(asked)?.[1].toLowerCase();
+  const word = /\b(sum|guess|differ|markdown|page|broken|hopeless|late|boxes|slow|think|untagged|fail|lost|cut|again|memory|empty|echo|picture)\b/i.exec(asked)?.[1].toLowerCase();
   switch (word) {
     case 'sum': return tools ? runs('const a = 86.4 * 1.12 / 3;\nconsole.log(a.toFixed(2))') : ['About 32.'];
     case 'guess': return runs('console.log("Canberra");');
@@ -86,6 +86,7 @@ function reply({ messages, tools }) {
     case 'boxes': return [fence(PAGES.boxes)];
     case 'slow': return Array.from({ length: 400 }, (_, i) => `Word ${i + 1}. `);
     case 'think': return [{ message: { role: 'assistant', content: '', thinking: 'First I look at it from one side. ' } }, { message: { role: 'assistant', content: '', thinking: 'Then from the other.' } }, 'Both sides agree.'];
+    case 'untagged': return ['Two and two make four.\n</think>\n\nIt is 4.'];
     case 'fail': return [{ status: 500, error: 'the model runner has crashed' }];
     case 'memory': return [{ status: 500, error: 'model requires more system memory (9.9 GiB) than is available (3.1 GiB)' }];
     case 'lost': return ['The first half of the answer, ', { drop: true }];

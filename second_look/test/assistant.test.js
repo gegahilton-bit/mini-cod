@@ -51,6 +51,20 @@ test('a plain answer', async () => {
   assert.deepEqual(engine.requests[0].messages.map((m) => m.role), ['system', 'user']);
 });
 
+test('text that turns out to be thinking is not shown as the answer', async () => {
+  const late = { type: 'was-thinking' };
+  const reply = await ask(script([text('Two and '), text('two.\n'), late, text('It is 4.')]));
+  assert.deepEqual(reply.parts.map((part) => [part.type, part.text]), [['thinking', 'Two and two.\n'], ['text', 'It is 4.']]);
+  assert.ok(reply.parts[0].seconds >= 0);
+  const both = await ask(script([thinking('Hm.'), text('So:'), late, text('Yes.')]), { think: true });
+  assert.deepEqual(both.parts.map((part) => [part.type, part.text]), [['thinking', 'Hm.\n\nSo:'], ['text', 'Yes.']]);
+  assert.equal(kinds(await ask(script([late, text('Hi')]))), 'text', 'nothing was written before the tag');
+  // Then the text does not go back to the model as something it has said.
+  const engine = script([text('A sum.'), late, text('Let me see.'), call('1+1')], [text('It is 2.')]);
+  await ask(engine, { run: async () => ({ ok: true, output: '2', ms: 1, computed: true }) });
+  assert.deepEqual(engine.requests[1].messages[2], { role: 'assistant', text: 'Let me see.', thinking: 'A sum.', calls: [call('1+1')] });
+});
+
 test('code is run and its result is given to the model', async () => {
   const engine = script([thinking('sum'), call('1+1')], [text('It is 2.')]);
   const ran = [];
@@ -247,6 +261,23 @@ test('a broken page is fixed in place', async () => {
   assert.ok(prompt.includes(block(page('BAD'))));
 });
 
+test('notes and code without a line are passed on', async () => {
+  const noted = { ...report(), notes: ['Nothing happens when “Buy” is clicked, because the page has no code for that.'] };
+  const passed = await ask(script([text(block(page('GOOD')))]), { test: async () => noted });
+  assert.deepEqual([passed.check.state, passed.check.notes], ['passed', noted.notes]);
+  const engine = script([text(block(page('BAD')))], [text(block(page('GOOD')))]);
+  await ask(engine, { test: tester({ BAD: report({ kind: 'error', text: 'The code in onclick cannot be read', code: "say('it's')", hint: 'H' }) }) });
+  assert.match(engine.requests[1].messages[1].text, /1\. The code in onclick cannot be read: `say\('it's'\)`\. H/);
+});
+
+test('a page that runs but has dead buttons is better than one that does not run', async () => {
+  const idle = { kind: 'idle', text: 'Nothing happens when “Add” is clicked' };
+  const engine = script([text(block(page('BAD')))], [text(block(page('DEAD')))], [text(block(page('BAD again')))]);
+  const reply = await ask(engine, { test: tester({ BAD: report('TypeError: a'), DEAD: report(idle) }) });
+  assert.ok(textOf(reply).includes('DEAD'));
+  assert.deepEqual([reply.check.state, reply.check.problems, reply.check.fixed.length], ['failed', [idle], 1]);
+});
+
 test('fixing one mistake can uncover the next', async () => {
   const engine = script([text(block(page('ONE')))], [text(block(page('TWO')))], [text(block(page('GOOD')))]);
   const reply = await ask(engine, { test: tester({ ONE: report('SyntaxError: Unexpected token'), TWO: report('ReferenceError: y', 'TypeError: z') }) });
@@ -365,6 +396,8 @@ test('the system prompt mentions only what is there', () => {
   assert.match(systemPrompt({ tools: true, now }), /run_javascript/);
   assert.doesNotMatch(systemPrompt({ tools: false, now }), /run_javascript|also asks/);
   assert.match(systemPrompt({ tools: false, instructions: ' Be brief ', now }), /also asks:\nBe brief$/);
+  assert.match(systemPrompt({ tools: true, now }), /\n\nWhen asked for a web page, app or game, write it right away/);
+  assert.match(systemPrompt({ tools: false, now }), /\n\nOnly when asked for a web page/);
 });
 
 // ------------------------------------------------------------ code

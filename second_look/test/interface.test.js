@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { decode, readAttachment } from '../app/js/attachments.js';
-import { askForFix, describeCheck, listOf } from '../app/js/check.js';
+import { askForFix, describeCheck } from '../app/js/check.js';
 import { contextSize, loadSettings, saveSettings } from '../app/js/settings.js';
 import { suggestModel } from '../app/js/setup.js';
 import { MemoryStore } from '../app/js/store.js';
@@ -42,12 +42,15 @@ test('the tag tells a passed, a fixed, a failed and a half-tested page apart', (
   assert.equal(partly.kind, 'partly');
   assert.match(partly.more.join(' '), /cannot reach cdn\.example/);
   assert.equal(page({ state: 'untested' }).kind, 'none');
+
+  const notes = ['Nothing happens when “Buy” is clicked, because the page has no code for that.'];
+  for (const state of ['passed', 'fixed', 'failed']) assert.ok(page({ state, notes, problems: [{ text: 'a' }] }).more.includes(notes[0]), state);
 });
 
 test('problems can be sent back to the model', () => {
   assert.equal(askForFix([{ text: 'It broke', line: 3, code: 'x()' }]), 'The page has a problem:\n- It broke (line 3: `x()`)\n\nPlease fix it and write out the whole page again.');
   assert.match(askForFix([{ text: 'One' }, { text: 'Two' }]), /some problems:\n- One\n- Two\n\nPlease fix them/);
-  assert.equal(listOf(['a', 'b', 'c']), 'a, b and c');
+  assert.match(askForFix([{ text: 'No line', code: 'x()' }]), /- No line \(`x\(\)`\)\n/);
 });
 
 test('attached files are read in the usual encodings, and other files are turned down', () => {

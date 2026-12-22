@@ -1,7 +1,7 @@
 // This function is copied into every page the app opens, ahead of the page's own code.
 // It reports errors to the app, stops endless loops and message boxes that keep coming back,
 // and stands in for what a sandboxed page cannot have. It must not use anything from outside itself.
-// It returns what page-tester.js builds on.
+// It returns what page-controls.js and page-tester.js build on.
 
 export function pageHook({ limit }) {
   // The page may use these names for things of its own, such as a class called Map or Event.

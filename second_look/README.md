@@ -18,7 +18,7 @@ goes wrong is sent back to the model to be fixed.
 |---|---------|-------|
 | 1 | Runs open models on your computer with [Ollama](https://ollama.com), LM Studio or llama.cpp, or online with the free models of [OpenRouter](https://openrouter.ai) | `engines.js` |
 | 2 | Works out sums, counts and dates with JavaScript in a sandbox, and shows the code | `runner.js` |
-| 3 | Opens every web page the model writes, uses its buttons and keys, plays it for up to ten minutes in fast motion, and has errors, endless loops and blank screens repaired | `pages.js`, `page-tester.js`, `assistant.js` |
+| 3 | Opens every web page the model writes, uses its buttons and keys, plays it for up to ten minutes in fast motion, and has errors, endless loops, blank screens and dead buttons repaired | `pages.js`, `page-tester.js`, `page-controls.js`, `assistant.js` |
 | 4 | Never leaves you stuck at a limit: a model on your computer can be used as much as you like, and it takes over when the free online requests are used up | `patience.js`, `assistant.js` |
 | 5 | Says under each answer what was checked. Yellow always means "checked" | `check.js` |
 | 6 | Shows finished pages next to the chat, with their code, and saves them as a file | `page-panel.js` |
@@ -86,14 +86,18 @@ question ──► model ──► writes code? ──► sandbox runs it ──
   Then the page is played at random while its clock jumps from one timer to the
   next, so up to ten minutes of play fit into three seconds. That is enough to lose
   a game or to let the time run out, which is when many mistakes show.
+* **Dead buttons** are noticed too: buttons and cards with no code behind them, or
+  that stop working after a new start, links that lead nowhere, and games that react
+  to no key or click. The model is told what to look for in its code.
 * **A repair counts only if it helps.** The new version is tested like the first
   one, and the better of the two is kept.
 
 ## Limits
 
-* A page that passes the test runs without errors. That does not show that it
-  does everything you asked for, and random play does not reach the last level of
-  a game. Facts are never checked.
+* A page that passes the test runs without errors, and its buttons have code behind
+  them. That does not show that they do the right thing, or everything you asked
+  for, and random play does not reach the last level of a game. Facts are never
+  checked.
 * Fixing a page takes as long as writing it again, which can be minutes on a
   computer without a graphics card.
 * In Safari, the first key press in a game may get lost.

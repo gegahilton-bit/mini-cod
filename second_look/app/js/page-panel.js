@@ -1,9 +1,10 @@
 // Shows a page the model wrote, next to the chat. The page runs in a sandbox and cannot reach the app.
 
-import { listOf } from './check.js';
 import { pageTitle, savePage, showCode } from './code-block.js';
 import { h, icon, iconButton, toast } from './dom.js';
-import { describe, loadParser, openPage, preparePage, siteOf } from './pages.js';
+import { describe, siteOf } from './page-report.js';
+import { loadParser, openPage, preparePage } from './pages.js';
+import { listOf } from './text.js';
 
 const LOOP_LIMIT = 8000; // Longer than in a test: here someone is watching.
 

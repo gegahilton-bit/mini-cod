@@ -1,14 +1,15 @@
-// This function is copied into a page that is being tested, right after the one in page-hook.js.
-// It gives the page a clock that can run fast, looks at what can be seen, and uses the page the way
-// a person would. It must not use anything from outside itself, apart from `tools`.
+// This function is copied into a page that is being tested, after the ones in page-hook.js and
+// page-controls.js. It gives the page a clock that can run fast, looks at what can be seen, and uses
+// the page the way a person would. It must not use anything from outside itself, apart from `tools`.
 
 export function pageTester(tools) {
-  const { host, tell, wait, clock, dialogs } = tools;
+  const { host, tell, wait, clock, dialogs, controls } = tools;
+  const { all, shown, visible, hears } = controls;
   // Looked up before the page can use these names for things of its own.
   const {
-    addEventListener, Array, Boolean, console, Date: RealDate, Element, Event, EventTarget, getComputedStyle,
+    addEventListener, Array, Boolean, console, Date: RealDate, Element, Event, getComputedStyle,
     HTMLCanvasElement, KeyboardEvent, Map, Math, MessageChannel, MouseEvent, Number, Object, parseFloat, performance,
-    PointerEvent, Promise, Proxy, Reflect, scrollBy, Set, String, Uint32Array, WeakMap, WeakSet,
+    PointerEvent, Promise, Proxy, Reflect, scrollBy, Set, String, Uint32Array, WeakMap,
   } = window;
 
   // ------------------------------------------------ the clock
@@ -178,18 +179,9 @@ export function pageTester(tools) {
     };
   }
 
-  const shown = (element) => {
-    const box = element.getBoundingClientRect();
-    if (box.width < 2 || box.height < 2) return false;
-    if (element.checkVisibility) {
-      return element.checkVisibility({ opacityProperty: true, visibilityProperty: true, checkOpacity: true, checkVisibilityCSS: true });
-    }
-    return getComputedStyle(element).visibility !== 'hidden';
-  };
-  const visible = (selector) => [...document.querySelectorAll(selector)].filter(shown);
   const MEDIA = 'canvas, svg, img, video, iframe, object, input, button, select, textarea, meter, progress, hr';
   const hasSomething = (element) => {
-    if (element.matches(MEDIA)) return true;
+    if (element.matches(MEDIA) || element.localName.includes('-')) return true; // What is in a custom element may be hidden from here.
     if ([...element.childNodes].some((node) => node.nodeType === 3 && node.data.trim())) return true;
     const style = getComputedStyle(element);
     return style.backgroundImage !== 'none'
@@ -210,27 +202,16 @@ export function pageTester(tools) {
     }
   };
   const look = () => {
-    const all = document.body ? [...document.body.querySelectorAll('*')].slice(0, 4000) : [];
+    const elements = all('body *').slice(0, 4000);
     const bodyText = [...(document.body?.childNodes ?? [])].some((node) => node.nodeType === 3 && node.data.trim());
-    const canvases = all.filter((element) => element.tagName === 'CANVAS' && shown(element));
+    const canvases = elements.filter((element) => element.tagName === 'CANVAS' && shown(element));
     return {
-      blank: !bodyText && !all.some((element) => shown(element) && hasSomething(element)),
+      blank: !bodyText && !elements.some((element) => shown(element) && hasSomething(element)),
       emptyCanvas: moving && canvases.length > 0 && canvases.every(isEmptyCanvas),
     };
   };
 
   // ------------------------------------------------ hands
-
-  // What the page listens to shows what can be done with it.
-  const heard = new Set();
-  const touchable = new WeakSet();
-  const listen = EventTarget.prototype.addEventListener;
-  EventTarget.prototype.addEventListener = function (type, ...rest) {
-    heard.add(type);
-    if (/^(click|mousedown|mouseup|pointerdown|pointerup)$/.test(type) && this instanceof Element && !this.matches('html, body')) touchable.add(this);
-    return listen.call(this ?? window, type, ...rest);
-  };
-  const hears = (type) => heard.has(type) || [window, document, document.body].some((target) => target?.[`on${type}`]);
 
   // Otherwise a form that is not filled in correctly takes the keyboard away from the app in Firefox.
   addEventListener('invalid', (event) => event.preventDefault(), true);
@@ -279,6 +260,7 @@ export function pageTester(tools) {
   const SPACE = [' ', 'Space', 32];
   const ARROWS = [['ArrowUp', 'ArrowUp', 38], ['ArrowRight', 'ArrowRight', 39], ['ArrowDown', 'ArrowDown', 40], ['ArrowLeft', 'ArrowLeft', 37]];
   const LETTERS = [['w', 'KeyW', 87], ['d', 'KeyD', 68], ['s', 'KeyS', 83], ['a', 'KeyA', 65]];
+  const screen = () => document.scrollingElement ?? document.documentElement; // Its size is that of the window.
   /**
    * What a person would hit at a point of an element: the element itself or something inside it,
    * or null when it is covered or cannot be reached. The position goes from 0 to 1 in both directions.
@@ -292,7 +274,7 @@ export function pageTester(tools) {
     if (outside()) element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
     if (outside()) {
       const [left, top] = point();
-      const { clientWidth, clientHeight } = document.scrollingElement ?? document.documentElement;
+      const { clientWidth, clientHeight } = screen();
       scrollBy({ left: left - clientWidth / 2, top: top - clientHeight / 2, behavior: 'instant' });
     }
     const [clientX, clientY] = point();
@@ -304,38 +286,54 @@ export function pageTester(tools) {
     if (!target.isConnected) return; // Gone since the last step, so nobody could click it.
     const init = { bubbles: true, cancelable: true, view: window, button: 0, buttons, clientX, clientY };
     if (step === 'click') {
-      target.dispatchEvent(new MouseEvent('click', init));
+      // The first click on a label would take the keyboard away from the app in Firefox. A second one does not.
+      target.dispatchEvent(new MouseEvent('click', { ...init, detail: target.closest('label') ? 2 : 1 }));
     } else {
       target.dispatchEvent(new PointerEvent(`pointer${step}`, { ...init, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
       target.dispatchEvent(new MouseEvent(`mouse${step}`, init));
     }
   };
   const tap = (spot) => {
+    if (!spot) return;
     mouse(spot, 'down', 1);
     mouse(spot, 'up');
     mouse(spot, 'click');
   };
+  /** A place on the screen, whatever is there. The position goes from 0 to 1 in both directions. */
+  const place = (x, y) => {
+    const { clientWidth, clientHeight } = screen();
+    const target = document.elementFromPoint(clientWidth * x, clientHeight * y);
+    return target && { target, clientX: clientWidth * x, clientY: clientHeight * y };
+  };
 
   // ------------------------------------------------ trying everything once
 
-  const BUTTONS = 'button, input[type=button], input[type=submit], input[type=checkbox], input[type=radio], [role=button], [onclick], summary, a[href="#"]';
   const tried = { buttons: 0, fields: 0, keys: 0, seconds: 0 };
+  let spent = 0; // Real time that went into finding out what can be used, in ms.
+  const inspect = (elements = controls.usable()) => {
+    const start = clock();
+    controls.inspect(elements, under);
+    spent += clock() - start;
+  };
   const useEverything = async () => {
     fast = document.hidden; // Timers are far too slow in a hidden tab.
     for (const element of visible(FIELDS).slice(0, 10)) {
       if (fill(element, (list) => list[0], true)) tried.fields++;
     }
     await pause(30);
+    inspect();
     // One click can reveal the next button, so look again after each.
     const clicked = new Set();
     while (tried.buttons < 12 && !halted) {
-      const next = visible(BUTTONS).find((element) => !clicked.has(element) && !element.matches(':disabled') && under(element));
+      const next = visible(controls.USABLE).find((element) => !clicked.has(element) && !element.matches(':disabled') && under(element));
       if (!next) break;
       clicked.add(next);
       tried.buttons++;
       tap(under(next));
       await pause(40);
     }
+    inspect();
+    if (controls.hearsClicks()) tap(place(0.5, 0.5));
     for (const canvas of visible('canvas').slice(0, 2)) {
       const [from, to] = [under(canvas, 0.35, 0.35), under(canvas, 0.55, 0.55)];
       if (!from || !to) continue;
@@ -359,14 +357,11 @@ export function pageTester(tools) {
   const ENOUGH = 120000;
   let playing = () => {}; // Notes how long it has been going on.
   const STARTS = /\b(start|play|begin|resume)\b/i;
-  const ENDS = /\b(new|restart|reset|again|clear|stop|pause|quit)\b/i;
-  const nameOf = (button) => `${button.textContent} ${button.value ?? ''} ${button.id}`;
-  const listens = (element) => touchable.has(element)
-    || (element !== document.body && ['onclick', 'onmousedown', 'onpointerdown'].some((name) => element?.[name]));
-  const targets = () => [...document.querySelectorAll('body *')].slice(0, 1500).filter((element) =>
-    !element.matches('canvas, :disabled')
-    && (element.matches(BUTTONS) || listens(element) || listens(element.parentElement) || getComputedStyle(element).cursor === 'pointer')
-    && shown(element));
+  const ENDS = /\b(new|restart|reset|retry|again|shuffle|clear|stop|pause|quit)\b/i;
+  const AGAIN = /\b(new|restart|reset|retry|again|shuffle|deal)\b/i;
+  /** All that names a button, with "playAgain" taken apart. */
+  const nameOf = (button) => `${button.textContent} ${button.value ?? ''} ${button.id}`.replace(/_|([a-z])(?=[A-Z])/g, '$1 ');
+  const code = () => [...document.scripts].map((script) => script.textContent).join('\n');
 
   /**
    * Plays for `time` ms on the real clock. A slow page gets up to `most`, until enough time has gone by on its own.
@@ -375,11 +370,9 @@ export function pageTester(tools) {
   const play = async ({ time, most, idle }) => {
     const luck = dice(2);
     const any = (list) => list[Math.floor(luck() * list.length)];
-    const code = [...document.scripts].map((script) => script.textContent).join('\n');
-    const hearsKeys = hears('keydown') || hears('keyup') || hears('keypress');
-    const usesArrows = /arrow|cursor|\b(37|38|39|40)\b/i.test(code);
-    const letters = !usesArrows && /['"`]w['"`]|KeyW/i.test(code);
-    const usesSpace = /Space|['"`] ['"`]|\b32\b/.test(code);
+    const usesArrows = /arrow|cursor|\b(37|38|39|40)\b/i.test(code());
+    const letters = !usesArrows && /['"`]w['"`]|KeyW/i.test(code());
+    const usesSpace = /Space|['"`] ['"`]|\b32\b/.test(code());
     const onlySpace = usesSpace && !usesArrows && !letters;
     const [up, right, down, left] = letters ? LETTERS : onlySpace ? [SPACE, SPACE, SPACE, SPACE] : ARROWS;
 
@@ -392,15 +385,29 @@ export function pageTester(tools) {
     };
     fast = true;
     await pause(idle);
-    let buttons = targets();
-    const starter = buttons.filter((button) => STARTS.test(nameOf(button))).map((button) => under(button)).find(Boolean);
-    if (starter) tap(starter);
+    let buttons = controls.usable();
+    let hearsKeys = false;
+    let hearsClicks = false;
+    const startIt = () => tap(buttons.filter((button) => STARTS.test(nameOf(button))).map((button) => under(button)).find(Boolean));
+    /** Starts it and does nothing. Otherwise Start could be pressed so often that a countdown never gets to its end. */
+    const leaveAlone = async () => {
+      startIt();
+      const from = clock();
+      for (let step = 0; step < 20 && tasks.size && goesOn() && clock() - from < 400; step++) await pause(5000);
+    };
 
+    startIt();
     for (let turn = 0; goesOn(); turn++) {
-      if (turn % 4 === 0) buttons = targets();
+      if (turn % 4 === 0) {
+        buttons = controls.usable();
+        hearsKeys = ['keydown', 'keyup', 'keypress'].some(hears);
+        hearsClicks = controls.hearsClicks();
+        if (spent < (clock() - start) / 8) inspect(buttons);
+      }
+      if (turn === 60 || turn === 600) await leaveAlone();
       const canvas = any(visible('canvas'));
       const field = any(visible(FIELDS));
-      if (!tasks.size && !hearsKeys && !canvas && !field && !buttons.length) break; // Nothing can happen any more.
+      if (!tasks.size && !hearsKeys && !hearsClicks && !canvas && !field && !buttons.length) break; // Nothing can happen any more.
       // Long games and timers need a stretch in which nothing stops them or starts them again.
       const steady = turn % 500 >= 100 && turn % 500 < 400;
       const choice = steady && hearsKeys ? 0 : luck();
@@ -420,36 +427,71 @@ export function pageTester(tools) {
         fill(field, any);
         press(ENTER, field);
         key('keyup', ENTER, field);
+      } else if (hearsClicks && luck() < (buttons.length ? 0.15 : 1)) {
+        tap(place(luck(), luck()));
       } else {
         const others = buttons.filter((button) => !ENDS.test(nameOf(button)));
         const target = any(steady || (others.length && luck() > 0.04) ? others : buttons);
-        const spot = target?.isConnected && under(target);
-        if (spot) tap(spot);
+        if (target?.isConnected) tap(under(target));
       }
       await pause(60 + luck() * 700);
       if (held) key('keyup', held);
     }
-    fast = false;
+  };
+
+  /** Some pages make new cards or tiles for every round and forget that those need listeners too. */
+  const startAgain = async () => {
+    if (!controls.hasGone() || /\breload\b/.test(code())) return;
+    for (let round = 0; round < 2 && !halted; round++) {
+      const buttons = controls.usable().filter((button) => under(button));
+      const again = [AGAIN, STARTS].map((words) => buttons.find((button) => words.test(nameOf(button)))).find(Boolean);
+      if (!again) return;
+      if (!round) controls.restart();
+      tap(under(again));
+      await pause(300);
+      // It may take another button to get going, such as one for the level.
+      for (const button of visible('button, input[type=button], [role=button]').filter((element) => !ENDS.test(nameOf(element))).slice(0, 6)) {
+        if (button.isConnected && !button.matches(':disabled')) tap(under(button));
+        await pause(100);
+      }
+      // Some games count down first or show the cards for a while.
+      for (const time of [1500, 1500, 7000]) {
+        await pause(time);
+        inspect();
+      }
+    }
+  };
+
+  const finish = () => {
+    playing();
+    try {
+      const stage = moving && visible('canvas').length > 0;
+      tell('controls', { ...controls.conclude(), stage, deaf: !controls.hearsAnything() });
+    } catch (error) {
+      console.warn('The controls could not be looked at.', error);
+    }
+    tell('tried', tried);
   };
 
   addEventListener('message', async (event) => {
     if (event.source !== host) return;
     event.stopImmediatePropagation(); // The page may listen to messages too, but not to these.
-    const { do: wish, again, time, most } = event.data ?? {};
+    const { do: wish, again, time, most, source } = event.data ?? {};
     if (wish === 'look') tell('looked', look());
     if (wish !== 'try') return;
     try {
+      controls.read(source);
       if (!again) await useEverything();
       await play({ time, most, idle: again ? 0 : 3000 });
+      await startAgain();
     } catch (error) {
       console.warn('The page test ended early.', error); // Not the page's fault, so it gets no blame.
     }
-    playing();
-    tell('tried', tried);
+    fast = false;
+    finish();
   });
   addEventListener('beforeunload', () => {
     halt();
-    playing();
-    tell('tried', tried); // Many games load themselves again when they are over.
+    finish(); // Many games load themselves again when they are over.
   });
 }

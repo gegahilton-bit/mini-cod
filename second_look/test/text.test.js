@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ThinkSplitter, count, estimateTokens, findFences, formatDuration, formatMoment, formatSize, isStuck, makeTitle, newId } from '../app/js/text.js';
+import { ThinkSplitter, count, estimateTokens, findFences, formatDuration, formatMoment, formatSize, isStuck, listOf, makeTitle, newId } from '../app/js/text.js';
 
 const split = (text, size) => {
   const splitter = new ThinkSplitter();
   const total = { thinking: '', text: '' };
   const add = (part) => {
+    if (part.wasThinking) [total.thinking, total.text] = [total.thinking + total.text, ''];
     total.thinking += part.thinking;
     total.text += part.text;
   };
@@ -23,9 +24,18 @@ test('reasoning tags are separated at any chunk size', () => {
     ['<thin', { thinking: '', text: '<thin' }],
     ['<b>bold</b>', { thinking: '', text: '<b>bold</b>' }],
     ['', { thinking: '', text: '' }],
+    // The opening tag is missing.
+    ['Two and two.\n</think>\n\nIt is 4.', { thinking: 'Two and two.\n', text: 'It is 4.' }],
+    ['So it is 4.</think>It is 4.', { thinking: 'So it is 4.', text: 'It is 4.' }],
+    ['</think>\n\nHi', { thinking: '', text: 'Hi' }],
+    ['Here is the page:\n</think>\n\n', { thinking: '', text: 'Here is the page:\n' }],
+    ['One\n</think>\nTwo\n</think>\nThree', { thinking: 'One\nTwo\n', text: 'Three' }],
+    ['<think>One</think>Two\n</think>\nThree', { thinking: 'OneTwo\n', text: 'Three' }],
+    // Answers about the tags.
+    ...['It ends with `</think>`, always.', 'The tag </think> comes last.', 'Like this:\n<think>\nhm\n</think>\nYes', 'a </thin', '<td>1</td></tr>'].map((text) => [text, { thinking: '', text }]),
   ];
   for (const [text, expected] of cases) {
-    for (let size = 1; size <= 9; size++) assert.deepEqual(split(text, size), expected, `${text} / ${size}`);
+    for (let size = 1; size <= text.length + 1; size++) assert.deepEqual(split(text, size), expected, `${text} / ${size}`);
   }
 });
 
@@ -96,6 +106,7 @@ test('small helpers', () => {
   assert.equal(formatMoment(new Date(2026, 6, 1).getTime(), noon), 'on 1 July');
   assert.equal(count(1, 'button'), '1 button');
   assert.equal(count(2, 'box', 'boxes'), '2 boxes');
+  assert.deepEqual([listOf([]), listOf(['a']), listOf(['a', 'b', 'c'])], ['', 'a', 'a, b and c']);
   assert.equal(estimateTokens(''), 0);
   const ids = Array.from({ length: 500 }, newId);
   assert.equal(new Set(ids).size, 500);

@@ -25,7 +25,7 @@ export function systemPrompt({ tools, instructions = '', now = new Date() }) {
     tools
       ? 'You can run JavaScript with run_javascript. Use it for every calculation, count, date or logic puzzle instead of working it out in your head, then give the result in your answer. Do not use it for anything else.'
       : 'You cannot run code. Work out calculations, counts, dates and logic puzzles yourself, in small steps, before you give the result.',
-    `${tools ? 'When' : 'Only when'} asked for a web page, app or game, write one complete HTML file in a single \`\`\`html block, with all of its CSS and JavaScript inside. Do not use other files, pictures or libraries: draw with CSS, SVG or canvas. Always write the whole file, even for a small change.`,
+    `${tools ? 'When' : 'Only when'} asked for a web page, app or game, write it right away, without asking back: one complete HTML file in a single \`\`\`html block, with all of its CSS and JavaScript inside. Do not use other files, pictures or libraries: draw with CSS, SVG or canvas. Every button and link has to work. Always write the whole file, even for a small change.`,
     instructions.trim() && `The user also asks:\n${instructions.trim()}`,
   ].filter(Boolean).join('\n\n');
 }
@@ -188,6 +188,17 @@ async function listen({ engine, model, messages, tools, think, context, room, si
       turn.calls.push(event);
     } else if (event.type === 'end') {
       turn.reason = event.reason;
+    } else if (event.type === 'was-thinking') {
+      if (!parts.text) continue;
+      const { thinking, text } = parts;
+      into.parts.splice(into.parts.indexOf(text), 1);
+      if (thinking) thinking.text += `\n\n${text.text}`;
+      else into.parts.push(parts.thinking = { type: 'thinking', text: text.text, seconds: (Date.now() - begun) / 1000 });
+      delete parts.text;
+      turn.thinking += turn.text;
+      turn.text = '';
+      since.text = 0;
+      onChange();
     } else {
       const { type, text } = event;
       if (!parts[type]) {
@@ -248,8 +259,8 @@ async function checkPage(reply, { request, test, persist, signal, onChange }) {
   let best = { html: page.html, report: await test(page.html, signal) };
   const first = best.report.problems;
   const settle = (state) => {
-    const { problems, tried, outside, unsure } = best.report;
-    Object.assign(check, { state, problems, tried, outside, unsure });
+    const { problems, notes, tried, outside, unsure } = best.report;
+    Object.assign(check, { state, problems, notes, tried, outside, unsure });
     check.fixed = best.html === page.html ? [] : first.filter((old) => !problems.some((left) => left.text === old.text));
   };
   settle(first.length ? 'fixing' : 'passed');
@@ -285,7 +296,7 @@ async function checkPage(reply, { request, test, persist, signal, onChange }) {
   }
 }
 
-const WEIGHT = { stuck: 6, blank: 6, storm: 6, error: 3, missing: 1 };
+const WEIGHT = { stuck: 6, blank: 6, storm: 6, deaf: 6, error: 3, idle: 2, missing: 1, link: 1 };
 
 /** A script that cannot be read hides every other mistake in it, so it counts for the most. */
 function severity({ problems }) {
@@ -301,7 +312,7 @@ function isBetter(report, than) {
 /** Asks the model for a corrected page. Returns '' when what comes back cannot be used. */
 async function repair({ html, report }, { engine, model, think, context, request, check, failed, signal, pause, onChange }) {
   const list = report.problems.map(({ text, line, code, hint }, index) =>
-    [`${index + 1}. ${text}${line ? `, at line ${line}: \`${code}\`` : ''}`, hint].filter(Boolean).join('. '));
+    [`${index + 1}. ${text}${code ? `${line ? `, at line ${line}` : ''}: \`${code}\`` : ''}`, hint].filter(Boolean).join('. '));
   const warning = failed && `An earlier attempt at fixing it led to this instead: ${failed.problems.map(({ text }) => text).join('; ')}`;
   const messages = [
     { role: 'system', text: 'You fix web pages. You reply with the whole corrected page and nothing else.' },

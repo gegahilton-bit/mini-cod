@@ -10,61 +10,93 @@ export function newId() {
 }
 
 /**
- * Some servers put a model's reasoning inside the reply as "<think>…</think>".
- * This takes it out again, however the text is cut up. Only an opening tag at the
- * very start counts, so an answer that talks about the tag is left alone.
+ * Some servers leave a model's reasoning inside the reply, as "<think>…</think>" at the start.
+ * This takes it out again, however the text is cut up. Others leave out the opening tag, so that
+ * only the end shows that everything before it was reasoning. `wasThinking` says so: it means the
+ * text that has been passed on so far. An answer that talks about the tags is left alone.
  */
 export class ThinkSplitter {
   #mode = 'start';
-  #held = '';
-  #trim = false;
+  #held = ''; // Not passed on yet, because it may be part of a tag.
+  #past = ''; // The last bit of the text that was passed on.
+  #hasOpening = false;
+  #late = false; // Whether the reasoning only turned out to be that at its end.
 
   push(piece) {
+    const out = { wasThinking: false, thinking: '', text: '' };
     this.#held += piece;
-    const out = { thinking: '', text: '' };
-    if (this.#mode === 'start') {
-      const seen = this.#held.trimStart();
-      if (seen.length < OPEN.length && OPEN.startsWith(seen)) return out;
-      if (seen.startsWith(OPEN)) {
-        this.#mode = 'thinking';
-        this.#held = seen.slice(OPEN.length);
-      } else {
-        this.#mode = 'text';
-      }
-    }
-    if (this.#mode === 'thinking') {
-      const end = this.#held.indexOf(CLOSE);
-      if (end < 0) {
-        const keep = overlap(this.#held, CLOSE);
-        out.thinking = this.#held.slice(0, this.#held.length - keep);
-        this.#held = this.#held.slice(this.#held.length - keep);
-        return out;
-      }
-      out.thinking = this.#held.slice(0, end);
-      this.#held = this.#held.slice(end + CLOSE.length);
-      this.#mode = 'text';
-      this.#trim = true;
-    }
-    if (this.#trim) {
-      this.#held = this.#held.trimStart();
-      if (!this.#held) return out;
-      this.#trim = false;
-    }
-    out.text = this.#held;
-    this.#held = '';
+    while (this.#step(out));
     return out;
   }
 
   end() {
     const held = this.#held;
     this.#held = '';
-    if (this.#mode === 'thinking') return { thinking: held, text: '' };
-    return { thinking: '', text: this.#trim ? held.trimStart() : held };
+    if (this.#mode === 'thinking') return { wasThinking: false, thinking: held, text: '' };
+    return { wasThinking: false, thinking: '', text: this.#mode === 'gap' ? held.trimStart() : held };
+  }
+
+  /** Works through what is held. Returns false when more has to arrive first. */
+  #step(out) {
+    if (this.#mode === 'start') {
+      const seen = this.#held.trimStart();
+      if (seen.length < OPEN.length && OPEN.startsWith(seen)) return false;
+      this.#mode = seen.startsWith(OPEN) ? 'thinking' : 'text';
+      if (this.#mode === 'thinking') this.#held = seen.slice(OPEN.length);
+      return true;
+    }
+    if (this.#mode === 'gap') { // Between the end of the reasoning and the answer.
+      this.#held = this.#held.trimStart();
+      if (!this.#held) return false;
+      if (this.#late) {
+        out.wasThinking = true;
+        out.thinking += out.text;
+        out.text = '';
+      }
+      this.#mode = 'text';
+      this.#past = '';
+      return true;
+    }
+
+    const at = this.#held.indexOf(CLOSE);
+    const before = this.#take(at < 0 ? this.#held.length - overlap(this.#held, CLOSE) : at);
+    if (this.#mode === 'thinking') {
+      out.thinking += before;
+      if (at < 0) return false;
+      this.#take(CLOSE.length);
+      this.#mode = 'gap';
+      return true;
+    }
+    this.#passOn(before, out);
+    if (at < 0) return false;
+    const tag = this.#take(CLOSE.length);
+    if (!this.#hasOpening && ENDS_THINKING.test(this.#past)) {
+      this.#mode = 'gap';
+      this.#late = true;
+    } else {
+      this.#passOn(tag, out);
+    }
+    return true;
+  }
+
+  #take(length) {
+    const taken = this.#held.slice(0, length);
+    this.#held = this.#held.slice(length);
+    return taken;
+  }
+
+  #passOn(text, out) {
+    out.text += text;
+    this.#past += text;
+    this.#hasOpening ||= this.#past.includes(OPEN);
+    this.#past = this.#past.slice(-40);
   }
 }
 
 const OPEN = '<think>';
 const CLOSE = '</think>';
+/** What comes before a tag that is meant as one: the start of a line, or the last word of the reasoning. */
+const ENDS_THINKING = /(^|\n)[ \t]*$|[^\s"'`“”‘’«»([{]$/;
 
 /** Length of the longest end of `text` that is also a start of `word`. */
 function overlap(text, word) {
@@ -192,4 +224,9 @@ export function formatMoment(time, now = Date.now()) {
 /** "1 button", "3 buttons" */
 export function count(n, one, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
+}
+
+/** "a, b and c" */
+export function listOf(items) {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 }

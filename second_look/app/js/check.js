@@ -1,7 +1,7 @@
 // The line under an answer that says what was checked, and what was not.
 
-import { describeTried } from './pages.js';
-import { count } from './text.js';
+import { describeTried } from './page-report.js';
+import { count, listOf } from './text.js';
 
 const RUNS = 'This shows that the page runs, not that it does everything you asked for.';
 
@@ -23,7 +23,7 @@ export function describeCheck({ status, check, mismatch, parts }) {
   return { kind: 'none', text: 'Not checked. Verify anything important.', more, problems: [] };
 }
 
-function describePage({ state, problems, fixed, tried, outside, unsure, tooBig, repairStopped, repairError }) {
+function describePage({ state, problems, notes = [], fixed, tried, outside, unsure, tooBig, repairStopped, repairError }) {
   if (state === 'testing' || state === 'fixing') return null;
   if (state === 'untested') return { kind: 'none', text: 'Page not tested, because it was stopped first', more: [], problems: [] };
   const did = tried ? describeTried(tried) : '';
@@ -39,28 +39,24 @@ function describePage({ state, problems, fixed, tried, outside, unsure, tooBig, 
     return {
       kind: 'fail',
       text: `Page tested: it ${fixed.length ? 'still ' : ''}has ${problems.length === 1 ? 'a problem' : `${problems.length} problems`}`,
-      more: [...why, blocked].filter(Boolean),
+      more: [...why, blocked, ...notes].filter(Boolean),
       problems,
     };
   }
-  if (unsure) return { kind: 'partly', text: 'Page only partly tested', more: [opened, blocked].filter(Boolean), problems: [] };
+  if (unsure) return { kind: 'partly', text: 'Page only partly tested', more: [opened, blocked, ...notes].filter(Boolean), problems: [] };
   if (state === 'fixed') {
     return {
       kind: 'pass',
       text: `Page tested and fixed: ${count(fixed.length, 'problem')} found, none left`,
-      more: [...fixed.map(({ text }) => `Fixed: ${text}`), opened, blocked, RUNS].filter(Boolean),
+      more: [...fixed.map(({ text }) => `Fixed: ${text}`), opened, blocked, ...notes, RUNS].filter(Boolean),
       problems: [],
     };
   }
-  return { kind: 'pass', text: 'Page tested: no errors', more: [opened, blocked, RUNS].filter(Boolean), problems: [] };
-}
-
-export function listOf(items) {
-  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+  return { kind: 'pass', text: 'Page tested: no errors', more: [opened, blocked, ...notes, RUNS].filter(Boolean), problems: [] };
 }
 
 /** What to ask the model when a page has problems. */
 export function askForFix(problems) {
-  const list = problems.map(({ text, line, code }) => `- ${text}${line ? ` (line ${line}: \`${code}\`)` : ''}`);
+  const list = problems.map(({ text, line, code }) => `- ${text}${code ? ` (${line ? `line ${line}: ` : ''}\`${code}\`)` : ''}`);
   return `The page has ${problems.length === 1 ? 'a problem' : 'some problems'}:\n${list.join('\n')}\n\nPlease fix ${problems.length === 1 ? 'it' : 'them'} and write out the whole page again.`;
 }

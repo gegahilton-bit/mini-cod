@@ -234,6 +234,77 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
     assert.ok(report.tried.seconds > 60);
   });
 
+  /** Tests pages in the app, one after the other. Returns the texts of the problems and the hints of each. */
+  const tryOut = (...pages) => page.evaluate(async (all) => {
+    const { testPage } = await import('/js/pages.js');
+    const reports = [];
+    for (const html of all) reports.push((await testPage(html)).problems.map(({ text, hint }) => [text, hint]));
+    return reports;
+  }, pages);
+  const cards = (code) => `<!doctype html>
+<style>.card { cursor: pointer; }</style>
+<button id="again">New game</button><div id="board"></div>
+<script>
+const board = document.getElementById('board'), again = document.getElementById('again');
+const deal = () => { board.innerHTML = '<div class="card">A</div><div class="card">B</div>'; };
+const wire = () => document.querySelectorAll('.card').forEach((card) => card.addEventListener('click', () => card.classList.toggle('open')));
+${code}
+</script>`;
+
+  test('cards that do nothing when they are clicked are found', async () => {
+    const [early, later, ...good] = await tryOut(
+      cards('wire(); deal(); again.onclick = deal;'),
+      cards('deal(); wire(); again.onclick = deal;'),
+      cards('const start = () => { deal(); wire(); }; start(); again.onclick = start;'),
+      cards("deal(); board.onclick = ({ target }) => target.classList.toggle('open'); again.onclick = deal;"),
+    );
+    assert.deepEqual(early.map(([text]) => text), ['Nothing happens when “card” is clicked']);
+    assert.match(early[0][1], /asks for "\.card" before there is any/);
+    assert.deepEqual(later.map(([text]) => text), ['After a new start, nothing happens when “card” is clicked']);
+    assert.deepEqual(good, [[], []]);
+    assert.deepEqual(errors, []);
+  });
+
+  test('buttons without code and code that cannot be read are found', async () => {
+    const list = (add, code) => `<!doctype html><input id="item"><button ${add}>Add</button><button onclick="list.textContent = ''">Clear</button><p id="list"></p><script>${code}</script>`;
+    const [dead, quote, good, menu] = await tryOut(
+      list('id="add"', "document.getElementById('addButton')?.addEventListener('click', () => { list.textContent += item.value; });"),
+      list('onclick="add(item.value)}', 'function add(text) { list.textContent += text; }'),
+      list('id="add"', "document.getElementById('add')?.addEventListener('click', () => { list.textContent += item.value; });"),
+      '<!doctype html><style>ul { display: none; } nav:hover ul { display: block; }</style><nav><button>Menu</button><ul><li><a href="#a">A</a></li></ul></nav><h2 id="a">A</h2><script>document.title = "Menu";</script>',
+    );
+    assert.deepEqual(dead.map(([text]) => text), ['Nothing happens when “Add” is clicked']);
+    assert.match(dead[0][1], /The code looks for #addButton, which is not on the page/);
+    assert.deepEqual(quote.map(([text]) => text), ['The quotation mark that ends onclick is missing']);
+    assert.deepEqual([good, menu], [[], []], 'a menu that opens with CSS alone needs no code');
+    assert.deepEqual(errors, []);
+  });
+
+  test('a mistake that needs a click anywhere, or a timer that never stops, is found', async () => {
+    const timer = (end) => `<!doctype html><button id="go">Start</button><p id="left">30</p><script>
+      let left = 30, clock;
+      const go = document.getElementById('go');
+      go.onclick = () => { clearInterval(clock); left = 30; clock = setInterval(() => { document.getElementById('left').textContent = --left; if (left <= 0) { ${end} alert('Time is up!'); } }, 1000); };
+    </script>`;
+    const [anywhere, again, good] = await tryOut(
+      '<!doctype html><p>Click anywhere</p><script>let n = 0; document.addEventListener("click", () => { if (++n === 5) burst(); });</script>',
+      timer(''),
+      timer('clearInterval(clock);'),
+    );
+    assert.match(anywhere.join(), /burst is not defined/);
+    assert.deepEqual(again.map(([text]) => text), ['The message “Time is up!” opens again and again']);
+    assert.deepEqual(good, []);
+    assert.deepEqual(errors, []);
+  });
+
+  test('thinking without an opening tag is not taken for the answer', async () => {
+    const reply = await ask('An untagged one');
+    assert.equal(await reply.locator('.prose').innerText(), 'It is 4.');
+    assert.match(await reply.locator('details.aside summary').innerText(), /^Thought for/);
+    assert.match(await reply.locator('.aside-text').textContent(), /^Two and two make four\.\s*$/);
+    assert.deepEqual(errors, []);
+  });
+
   test('code can use variables it has not declared', async () => {
     const result = await page.evaluate(async () => {
       const { Runner } = await import('/js/runner.js');

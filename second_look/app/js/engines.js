@@ -1,7 +1,8 @@
 // Talking to models. Ollama and OpenAI-compatible servers look the same to the rest of the app:
 //
 //   engine.models()          what can be used, and what each model is able to do
-//   engine.chat({ ... })     yields { type: 'thinking' | 'text', text }, { type: 'tool', id, name, args }
+//   engine.chat({ ... })     yields { type: 'thinking' | 'text', text }, { type: 'tool', id, name, args },
+//                            { type: 'was-thinking' } when the text so far turns out to be thinking,
 //                            and finally { type: 'end', reason: 'stop' | 'length', tokens, seconds }
 //   engine.quota()           how many free requests are left today, where there is such a limit
 //
@@ -468,7 +469,8 @@ function collect(calls, piece) {
 
 // ---------------------------------------------------------------- shared
 
-function* pieces({ thinking, text }) {
+function* pieces({ wasThinking, thinking, text }) {
+  if (wasThinking) yield { type: 'was-thinking' };
   if (thinking) yield { type: 'thinking', text: thinking };
   if (text) yield { type: 'text', text };
 }

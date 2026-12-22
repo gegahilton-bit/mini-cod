@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as acorn from '../app/vendor/acorn.js';
+import { pageControls } from '../app/js/page-controls.js';
 import { pageHook } from '../app/js/page-hook.js';
+import { describe, describeTried } from '../app/js/page-report.js';
 import { pageTester } from '../app/js/page-tester.js';
-import { describe, describeTried, fenceLoosePage, findPage, guardLoops, preparePage, replaceFence } from '../app/js/pages.js';
+import { fenceLoosePage, findPage, guardLoops, isPage, preparePage, replaceFence } from '../app/js/pages.js';
 
 const page = '<!DOCTYPE html>\n<html>\n<head><title>T</title></head>\n<body>\n<script>\nlet a = 1;\nboom();\n</script>\n</body>\n</html>';
 const fence = (lang, code) => `\`\`\`${lang}\n${code}\n\`\`\``;
@@ -16,6 +18,18 @@ test('only whole pages are picked up, and the last one wins', () => {
   assert.equal(findPage('```html\n<!doctype html><p>no fence at the end</html>\n').html, '<!doctype html><p>no fence at the end</html>\n');
   assert.equal(findPage(`${fence('html', page)}\nor\n${fence('', '<!doctype html><p>two')}`).html, '<!doctype html><p>two');
   assert.equal(findPage(fence('html', page)).joined, false);
+});
+
+test('a page without <html> counts too, but an example does not', () => {
+  const lines = Array.from({ length: 20 }, (_, index) => `// ${index}`).join('\n');
+  const part = `<canvas id="c"></canvas>\n<script>\n${lines}\ndraw();\n</script>`;
+  assert.equal(findPage(`Here:\n${fence('html', part)}`).html, part);
+  assert.equal(findPage(`${fence('html', page)}\n${fence('html', part)}`).html, page, 'a whole page comes first');
+  assert.equal(findPage(`\`\`\`html\n${part}`), null, 'still being written');
+  for (const [lang, code] of [
+    ['html', '<canvas id="c"></canvas>\n<script>\ndraw();\n</script>'], ['js', part], ['', part], ['vue', part],
+    ['html', `<div>\n${lines}\n</div>`], ['html', `<div></div>\n<script src="a.js"></script>\n${lines}`], ['html', part.replace('canvas', 'meta')],
+  ]) assert.equal(isPage(lang, code), false, code);
 });
 
 test('a page in separate files is put together', () => {
@@ -90,9 +104,10 @@ test('preparing a page guards its scripts and leaves everything else alone', () 
   assert.ok(prepared.html.includes('\nlet x = ;\n</script>'), 'a script with a mistake is left for the browser to report');
   assert.ok(prepared.html.includes('<head lang="a>b"><base href="http://localhost/"><script>('));
   assert.ok(prepared.html.includes('({"limit":9})'));
-  assert.ok(prepared.html.includes('function pageTester('));
-  assert.ok(!preparePage(html, { acorn }).html.includes('pageTester'), 'a page that is only opened does not need the tester');
+  assert.match(prepared.html, /function pageTester\([\s\S]+function pageControls\([\s\S]+function pageHook\(/);
+  assert.doesNotMatch(preparePage(html, { acorn }).html, /pageTester|pageControls/, 'a page that is only opened does not need the tester');
   assert.equal(prepared.source, html);
+  assert.deepEqual([prepared, preparePage(page, { acorn }), preparePage(page)].map(({ unreadable }) => unreadable), [true, false, undefined]);
   const start = (page) => preparePage(page).html.split('<base')[0];
   assert.equal(start('<!doctype html><p>x'), '<!doctype html>');
   assert.equal(start('<p>x'), '');
@@ -133,8 +148,104 @@ test('events become problems with the line they came from', () => {
   assert.deepEqual(report.tried, { buttons: 1, fields: 0, keys: 10, seconds: 0 });
 });
 
+const findings = (source, ...rounds) => describe(rounds.map((round) => ({ type: 'controls', idle: [], live: [], links: [], unknown: [], ...round })), preparePage(source, { acorn }));
+const withCode = (body, code) => `<!doctype html>\n<body>\n${body}\n<script>\n${code}\n</script>`;
+
+test('buttons that do nothing are named, with a hint that helps to fix them', () => {
+  const source = withCode('<button id="add">Add</button>\n<button>Two\n words</button>', "document.querySelector('#addButton');");
+  const add = { key: '#add', why: 'written', id: 'add', labels: ['Add'], selectors: [] };
+  const [problem, ...others] = findings(source, { idle: [add], unknown: ['#addButton'] }).problems;
+  assert.deepEqual(others, []);
+  assert.deepEqual([problem.kind, problem.text, problem.line], ['idle', 'Nothing happens when “Add” is clicked', 3]);
+  assert.match(problem.hint, /No code listens for it\..+The code looks for #addButton, which is not on the page\./);
+
+  const words = (names) => findings(source, { idle: names.map((name) => ({ key: name, why: 'written', id: '', labels: [name], selectors: [] })) }).problems.map(({ text, line }) => [text, line]);
+  assert.deepEqual(words(['Two words']), [['Nothing happens when “Two words” is clicked', 4]]);
+  assert.deepEqual(words(['a', 'b']), [['Nothing happens when “a” and “b” are clicked', undefined]]);
+  assert.deepEqual(words([...'123456']), [['Nothing happens when “1”, “2”, “3” and 3 more are clicked', undefined]]);
+
+  const reasons = { made: /without a click listener/, result: /not the function itself/, restart: /each time something is made/ };
+  for (const [why, hint] of Object.entries(reasons)) assert.match(findings(source, { idle: [{ ...add, why }] }).problems[0].hint, hint);
+  assert.equal(findings(source, { idle: [{ ...add, why: 'restart' }], live: ['#add'] }).problems[0].text, 'After a new start, nothing happens when “Add” is clicked');
+});
+
+test('nothing is blamed that worked at some point, that other mistakes explain, or that never had any code', () => {
+  const source = withCode('<button id="add">Add</button>', 'go();');
+  const idle = [{ key: '#add', why: 'written', id: 'add', labels: ['Add'], selectors: [] }];
+  assert.equal(findings(source, { idle }).problems.length, 1);
+  assert.deepEqual(findings(source, { idle }, { live: ['#add'] }).problems, []);
+  const also = (...events) => describe([{ type: 'controls', idle, live: [], links: [], unknown: [] }, ...events], preparePage(source, { acorn })).problems.map(({ kind }) => kind);
+  assert.deepEqual(also({ type: 'error', name: 'TypeError', message: 'TypeError: x', line: 0 }), ['error']);
+  assert.deepEqual(also({ type: 'stuck', line: 1 }), ['stuck']);
+  assert.deepEqual(also({ type: 'missing', url: 'http://localhost/app.js', tag: 'script' }), ['missing']);
+  assert.deepEqual(also({ type: 'missing', url: 'https://cdn.example/lib.js', tag: 'script' }), []);
+  assert.deepEqual(also({ type: 'missing', url: 'http://localhost/cat.png', tag: 'img' }), ['missing', 'idle']);
+
+  for (const code of ['', '<script></script>', '<script src="https://cdn.tailwindcss.com"></script><script>tailwind.config = {}</script>', '<script type="application/ld+json">{}</script>']) {
+    const { problems, notes } = findings(`<!doctype html><button id="add">Add</button>${code}`, { idle });
+    assert.deepEqual(problems, [], code);
+    assert.deepEqual(notes, ['Nothing happens when “Add” is clicked, because the page has no code for that.'], code);
+  }
+});
+
+test('things are only expected to react when the code tries to make them', () => {
+  const early = (code, selectors = ['.card']) => findings(withCode('<div id="b"></div>', code), { idle: [{ key: 'div.card', why: 'early', id: '', labels: ['card'], selectors }] }).problems;
+  for (const code of [
+    "document.querySelectorAll('.card').forEach((card) => {\n  card.addEventListener('click', flip);\n});",
+    'const cards = document.querySelectorAll(".card");\nstart();\ncards.forEach(c => c.onclick = flip);',
+    "for (const c of document.getElementsByClassName('card')) c.addEventListener('pointerdown', flip);",
+  ]) {
+    const [{ text, line, hint }] = early(code);
+    assert.deepEqual([text, line], ['Nothing happens when “card” is clicked', 5]);
+    assert.match(hint, /asks for "\.card" before there is any/);
+  }
+  for (const code of ["document.querySelectorAll('.card').forEach((card) => observer.observe(card));", "document.querySelectorAll('.cards').forEach((c) => { c.onclick = flip; });"]) assert.deepEqual(early(code), [], code);
+});
+
+test('links that lead nowhere and games without controls are found', () => {
+  const source = withCode('<a href="#menu">Menu</a>', '');
+  const [link] = findings(source, { links: [{ label: 'Menu', id: 'menu' }] }).problems;
+  assert.deepEqual([link.kind, link.text, link.line], ['link', 'The link “Menu” leads to a part of the page that does not exist', 3]);
+  assert.equal(findings(source, { links: [{ label: 'A', id: 'a' }, { label: 'B', id: 'b' }] }).problems[0].text, 'The links “A” and “B” lead to parts of the page that do not exist');
+
+  const game = (words, state = { deaf: true, stage: true }) => findings(withCode(`<canvas></canvas><p>${words}</p>`, 'loop();'), state).problems.map(({ kind }) => kind);
+  assert.deepEqual(game('Score: 0'), ['deaf']);
+  assert.deepEqual(game('Score: 0', { deaf: true, stage: false }), []);
+  assert.deepEqual(game('Score: 0', { deaf: false, stage: true }), []);
+  assert.deepEqual(game('Score of the bot: 0'), []);
+  assert.deepEqual(game('Stars'), []);
+});
+
+test('code in an attribute that cannot be read is explained', () => {
+  const source = '<!doctype html>\n<button onclick="add(\'=\')}>=</button>\n<button class="wide">Clear</button>\n<button onclick="say(\'it\'s\')">Say</button>';
+  const handler = (code) => describe([{ type: 'handler', name: 'onclick', label: 'Say', code, message: 'Invalid or unexpected token' }], preparePage(source, { acorn })).problems[0];
+  const open = handler("add('=')}>=</button>\n<button class=");
+  assert.deepEqual([open.kind, open.text, open.line], ['error', 'The quotation mark that ends onclick is missing', 2]);
+  const other = handler("say('it's')");
+  assert.deepEqual([other.text, other.line], ['The code in onclick of “Say” cannot be read: Invalid or unexpected token', 4]);
+  const made = handler("buy('Bob's')"); // Put together by a script, so it is nowhere in the page.
+  assert.deepEqual([made.line, made.code], [undefined, "buy('Bob's')"]);
+});
+
+test('a script is only called unreadable when it is', () => {
+  const event = { type: 'error', name: 'SyntaxError', message: "SyntaxError: Failed to execute 'dispatchEvent' on 'EventTarget': Unexpected end of input", line: 0 };
+  const hint = (source, options) => describe([event], preparePage(source, options)).problems.map((problem) => [problem.text, problem.hint])[0];
+  const broken = withCode('', 'let x = ;');
+  assert.deepEqual(hint(broken, { acorn }), ['SyntaxError: Unexpected end of input', 'The browser ignores the whole script because of this.']);
+  assert.match(hint(broken, {})[1], /whole script/, 'without the parser nobody knows');
+  assert.equal(hint(page, { acorn })[1], '');
+});
+
+test('a page that sends nonsense cannot break the report', () => {
+  const odd = [null, 5, 'x', [], {}, { key: {}, why: 'written', labels: 7 }, { key: 1, why: '__proto__', labels: [{ toString: 1 }, null], selectors: {} }, { why: 'early', labels: ['a'], selectors: [5, '((', null] }];
+  for (const value of [undefined, null, 'x', 7, {}, odd]) {
+    assert.deepEqual(findings(page, { idle: value, live: value, links: value, unknown: value }).problems, []);
+  }
+  assert.doesNotThrow(() => describe([{ type: 'handler', name: '', label: '', code: '', message: '' }], preparePage(page)));
+});
+
 test('the code that is put into a page uses no name that the page could take for itself', () => {
-  for (const code of [pageHook, pageTester]) {
+  for (const code of [pageHook, pageControls, pageTester]) {
     const made = new Set();
     const used = new Set();
     const make = (pattern) => {
@@ -153,7 +264,7 @@ test('the code that is put into a page uses no name that the page could take for
       }
     };
     visit(acorn.parse(`(${code})`, { ecmaVersion: 'latest' }));
-    const cannotBeTaken = ['window', 'document', 'location', 'undefined', 'Infinity'];
+    const cannotBeTaken = ['window', 'document', 'location', 'undefined', 'Infinity', 'arguments'];
     assert.deepEqual([...used].filter((name) => !made.has(name) && !cannotBeTaken.includes(name)), [], code.name);
   }
 });
