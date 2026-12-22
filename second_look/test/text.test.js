@@ -83,6 +83,8 @@ test('small helpers', () => {
   assert.equal(formatSize(3413361621), '3.4 GB');
   assert.equal(formatSize(14e9), '14 GB');
   assert.equal(formatSize(420e6), '420 MB');
+  assert.equal(formatSize(11500), '12 KB');
+  assert.equal(formatSize(10), '1 KB');
   assert.equal(formatSize(undefined), '');
   assert.equal(formatDuration(0.2), '1 second');
   assert.equal(formatDuration(125), '2 min 5 s');

@@ -157,11 +157,12 @@ export function makeTitle(text, limit = 48) {
   return (space > limit / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:]+$/, '') + '…';
 }
 
-/** "3.4 GB", "420 MB" */
+/** "3.4 GB", "420 MB", "12 KB" */
 export function formatSize(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '';
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(bytes >= 1e10 ? 0 : 1)} GB`;
-  return `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  return `${Math.ceil(bytes / 1e3)} KB`;
 }
 
 /** "8 seconds", "2 min 5 s" */

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { decode } from '../app/js/attachments.js';
 import { askForFix, describeCheck, listOf } from '../app/js/check.js';
 import { contextSize, loadSettings, saveSettings } from '../app/js/settings.js';
+import { suggestModel } from '../app/js/setup.js';
 import { MemoryStore } from '../app/js/store.js';
 
 const page = (check) => describeCheck({ status: 'done', parts: [], check: { problems: [], fixed: [], outside: [], unsure: false, tried: { buttons: 1, fields: 0, keys: 10 }, ...check } });
@@ -65,6 +66,17 @@ test('the memory size follows the computer, the server and the model', () => {
   assert.equal(contextSize(auto, { kind: 'openrouter' }, { context: 131072 }, 8), 65536);
   assert.equal(contextSize(auto, { kind: 'custom' }, { context: 0 }, 64), 8192);
   assert.equal(contextSize({ context: 32768 }, { kind: 'custom' }, { context: 0 }, 64), 32768);
+});
+
+test('the suggested model fits the computer', () => {
+  const suggest = (memoryGB, appleChip = false) => suggestModel({ memoryGB, appleChip });
+  assert.equal(suggest(4), 'qwen3.5:2b');
+  assert.equal(suggest(8), 'qwen3.5:4b');
+  assert.equal(suggest(0), 'qwen3.5:4b', 'when nothing is known');
+  assert.equal(suggest(64), 'qwen3.5:4b', 'without a graphics card a large model is too slow');
+  assert.equal(suggest(8, true), 'qwen3.5:4b');
+  assert.equal(suggest(16, true), 'qwen3.5:9b');
+  assert.equal(suggest(64, true), 'qwen3.6:35b');
 });
 
 test('settings survive a reload, and damaged ones fall back to the defaults', () => {

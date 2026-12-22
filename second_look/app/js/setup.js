@@ -7,21 +7,25 @@ import { count, formatSize } from './text.js';
 const GB = 1e9;
 /** `memory` is what the computer should have, in GB. A "16 GB" computer reports a little less. */
 const SUGGESTED = [
-  { id: 'qwen3.5:2b', size: 2.7 * GB, memory: 0, note: 'The fastest, for computers with little memory. Makes more mistakes.' },
-  { id: 'qwen3.5:4b', size: 3.4 * GB, memory: 7, note: 'Works on most laptops.' },
-  { id: 'qwen3.5:9b', size: 6.6 * GB, memory: 15, note: 'Better answers. Needs 16 GB of memory.' },
+  { id: 'qwen3.5:2b', size: 2.7 * GB, memory: 0, note: 'The fastest. Makes more mistakes.' },
+  { id: 'qwen3.5:4b', size: 3.4 * GB, memory: 7, note: 'Works on most laptops with 8 GB of memory or more.' },
+  { id: 'qwen3.5:9b', size: 6.6 * GB, memory: 15, note: 'Better answers. Needs 16 GB of memory, and is slow without a graphics card.' },
   { id: 'gpt-oss:20b', size: 14 * GB, memory: 30, note: 'Good at reasoning and code. Needs 32 GB of memory or a strong graphics card.' },
   { id: 'qwen3.6:35b', size: 23 * GB, memory: 46, note: 'The best of these. Needs 48 GB of memory or a strong graphics card.' },
 ];
 
-export function suggestModel(memoryGB) {
-  if (!memoryGB) return 'qwen3.5:4b';
-  return SUGGESTED.findLast(({ memory }) => memory <= memoryGB).id;
+/**
+ * Apple's own chips run large models at a good speed. On other computers that takes a graphics card,
+ * which cannot be seen from here, so there the suggestion stays small.
+ */
+export function suggestModel({ memoryGB, appleChip }) {
+  const fits = SUGGESTED.findLast(({ memory }) => memory <= (memoryGB || 8)).id;
+  return appleChip || fits === 'qwen3.5:2b' ? fits : 'qwen3.5:4b';
 }
 
 const PLACES = [
   ['ollama', 'This computer', 'Free, private and without limits'],
-  ['openrouter', 'Online', 'Larger models, 50 free questions a day'],
+  ['openrouter', 'Online', 'Larger models, 50 free requests a day'],
   ['custom', 'Another server', 'LM Studio, llama.cpp and others'],
 ];
 
@@ -44,9 +48,10 @@ export class Setup {
     return !this.root.hidden;
   }
 
-  show({ connection, memoryGB, canClose }) {
+  /** `computer` is what server.js says about this computer: { memoryGB, appleChip } */
+  show({ connection, computer, canClose }) {
     this.connection = connection;
-    this.memoryGB = memoryGB;
+    this.computer = computer;
     this.#place = connection?.kind ?? 'ollama';
     this.address = connection?.kind === 'ollama' ? connection.url ?? '' : '';
     this.body = h('div.setup-body');
@@ -132,7 +137,7 @@ export class Setup {
           h('div', null, h('strong', null, model.name), h('small', null, model.remote ? 'Runs on Ollama’s computers, not on yours' : formatSize(model.size))),
           h('button.button', { type: 'button', 'aria-label': `Use ${model.name}`, onclick: () => this.#use(model.id) }, 'Use')))));
       }
-      const best = suggestModel(this.memoryGB);
+      const best = suggestModel(this.computer);
       const have = new Set(this.#installed.map((model) => model.id));
       const others = SUGGESTED.filter(({ id }) => !have.has(id));
       parts.push(
@@ -196,7 +201,7 @@ export class Setup {
         shown = Date.now();
         if (total) this.bar.value = done / total;
         else this.bar.removeAttribute('value');
-        const text = total ? (done >= total ? 'Checking the download…' : `${formatSize(done) || '0 MB'} of ${formatSize(total)}`) : `${status}…`;
+        const text = total ? (done >= total ? 'Checking the download…' : `${done >= 1e6 ? formatSize(done) : '0 MB'} of ${formatSize(total)}`) : `${status}…`;
         if (this.amount.textContent !== text) this.amount.textContent = text;
       }
       this.#pull = null;
@@ -227,7 +232,7 @@ export class Setup {
     const key = h('input', { type: 'password', autocomplete: 'off', placeholder: 'sk-or-…', 'aria-label': 'OpenRouter key' });
     if (this.connection?.kind === 'openrouter') key.value = this.connection.key ?? '';
     return [
-      h('p', null, 'OpenRouter is a service that runs open models on its partners’ computers. With a free account you get 50 questions a day.'),
+      h('p', null, 'OpenRouter is a service that runs open models on its partners’ computers. With a free account you get 50 requests a day. A simple question takes one, and running code or fixing a page takes more.'),
       h('p', null, h('strong', null, 'What you write is sent to them.'), ' Companies that offer free models may keep it and train on it, so leave out anything private.'),
       h('ol.steps', null,
         h('li', null, 'Make a key at ', outside('https://openrouter.ai/settings/keys', 'openrouter.ai/settings/keys'), '.'),

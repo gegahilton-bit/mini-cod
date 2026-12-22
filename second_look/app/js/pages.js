@@ -186,13 +186,13 @@ export async function loadParser() {
 
 /**
  * Opens a prepared page in a sandboxed frame inside `parent`.
- * `onEvent` receives everything the page reports.
+ * `onEvent` receives everything the page reports. Returns { send, focus, close }.
  */
 export function openPage(parent, prepared, { testing = false, title = 'Page', onEvent = () => {} } = {}) {
   const frame = document.createElement('iframe');
   frame.title = title;
   frame.setAttribute('sandbox', testing ? 'allow-scripts allow-forms' : 'allow-scripts allow-forms allow-modals allow-pointer-lock allow-downloads');
-  if (!testing) frame.allow = 'fullscreen *; autoplay *';
+  if (!testing) frame.allow = 'fullscreen *; autoplay *; focus-without-user-activation *';
   frame.src = 'preview.html';
   const receive = (event) => {
     if (event.data?.from !== 'page') return;
@@ -202,8 +202,12 @@ export function openPage(parent, prepared, { testing = false, title = 'Page', on
   addEventListener('message', receive);
   parent.append(frame);
   return {
-    frame,
     send: (message) => frame.contentWindow?.[0]?.postMessage(message, '*'),
+    // Browsers only let the frame in between pass the focus on, and only once it has the focus itself.
+    focus() {
+      frame.focus();
+      frame.contentWindow?.postMessage({ focus: true }, '*');
+    },
     close() {
       removeEventListener('message', receive);
       frame.remove();

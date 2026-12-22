@@ -69,6 +69,7 @@ function reply({ messages, tools }) {
   const asked = messages.findLast((message) => message.role === 'user')?.content ?? '';
   if (system.startsWith('You fix web pages')) return [asked.includes('Hopeless') ? fence(PAGES.hopeless) : fence(PAGES.fixed)];
   if (last.role === 'tool') return [`The result is ${last.content}.`];
+  if (asked === 'Please write your answer now.') return ['']; // Asked for when the first answer was empty.
   const word = /\b(sum|markdown|page|broken|hopeless|slow|think|fail|cut|again|memory|empty|echo|picture)\b/i.exec(asked)?.[1].toLowerCase();
   switch (word) {
     case 'sum': return tools ? [{ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'run_javascript', arguments: { code: 'const a = 86.4 * 1.12 / 3;\nconsole.log(a.toFixed(2))' } } }] } }] : ['About 32.'];

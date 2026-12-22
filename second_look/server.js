@@ -37,7 +37,8 @@ const server = http.createServer(async (request, response) => {
   }
   // The app uses this to suggest a model that fits. A browser can only guess.
   if (name === '/system') {
-    return send(200, JSON.stringify({ memoryGB: Math.round(totalmem() / 2 ** 30) }), { 'Content-Type': 'application/json' });
+    const computer = { memoryGB: Math.round(totalmem() / 2 ** 30), appleChip: process.platform === 'darwin' && process.arch === 'arm64' };
+    return send(200, JSON.stringify(computer), { 'Content-Type': 'application/json' });
   }
 
   const file = path.join(ROOT, name.endsWith('/') ? `${name}index.html` : name);

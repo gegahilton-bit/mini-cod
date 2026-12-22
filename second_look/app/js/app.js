@@ -29,7 +29,7 @@ let chat = null;
 let engine = null;
 let models = [];
 let model = null;
-let memoryGB = 0;
+let computer = { memoryGB: 0, appleChip: false };
 
 // ---------------------------------------------------------------- the parts of the screen
 
@@ -179,7 +179,7 @@ function showBanner(error) {
 
 function openSetup() {
   find('chat').hidden = true;
-  setup.show({ connection: settings.connection, memoryGB, canClose: Boolean(engine || heads.length) });
+  setup.show({ connection: settings.connection, computer, canClose: Boolean(engine || heads.length) });
 }
 
 function closeSetup() {
@@ -190,7 +190,7 @@ function closeSetup() {
 }
 
 function openSettings() {
-  const size = model && contextSize({ ...settings, context: 0 }, settings.connection, model, memoryGB);
+  const size = model && contextSize({ ...settings, context: 0 }, settings.connection, model, computer.memoryGB);
   dialog.open({ size, chats: heads.length });
 }
 
@@ -399,7 +399,7 @@ async function write({ chat: target, reply, controller }, { engine: used, model:
     reply,
     history: target.messages.slice(0, -1),
     instructions: settings.instructions,
-    context: contextSize(settings, { kind: used.kind }, usedModel, memoryGB),
+    context: contextSize(settings, { kind: used.kind }, usedModel, computer.memoryGB),
     signal: controller.signal,
     run: (code, signal) => runner.run(code, signal),
     test: settings.testPages ? (html, signal) => testPage(html, { signal }) : undefined,
@@ -470,9 +470,9 @@ tabs.addEventListener('message', async ({ data }) => {
 async function start() {
   showChat(null);
   try {
-    memoryGB = Number((await (await fetch('system')).json()).memoryGB) || 0;
+    computer = await (await fetch('system')).json();
   } catch {
-    memoryGB = navigator.deviceMemory ?? 0; // Served by something other than server.js.
+    computer.memoryGB = navigator.deviceMemory ?? 0; // Served by something other than server.js.
   }
   store = await openStore();
   if (!store.saves) toast('This browser window does not keep chats. They are gone once it is closed.');

@@ -84,7 +84,7 @@ export class PagePanel {
       title: this.title.textContent,
       onEvent: (event) => {
         if (event.type === 'loaded') {
-          if (focus && this.source.hidden) this.#page.frame.focus(); // So that the keys work in a game straight away.
+          if (focus && this.source.hidden) this.#page.focus(); // So that the keys work in a game straight away.
         } else if (event.type === 'link') {
           this.#offerLink(event.url);
         } else {

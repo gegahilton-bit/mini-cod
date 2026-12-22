@@ -18,18 +18,21 @@
 <body>
 <script>
   addEventListener('message', (event) => {
-    if (event.source !== parent || typeof event.data?.html !== 'string') return;
+    if (event.source !== parent) return;
+    if (event.data?.focus) focusPage();
+    if (typeof event.data?.html !== 'string') return;
     const bytes = new TextEncoder().encode(event.data.html);
     let text = '';
     for (let at = 0; at < bytes.length; at += 32768) text += String.fromCharCode(...bytes.subarray(at, at + 32768));
     const frame = document.createElement('iframe');
     frame.title = 'Page';
-    frame.allow = 'fullscreen *; autoplay *';
+    frame.allow = 'fullscreen *; autoplay *; focus-without-user-activation *'; // Only what this frame was allowed itself.
     frame.src = `data:text/html;charset=utf-8;base64,${btoa(text)}`;
     document.body.replaceChildren(frame);
   });
-  // The app gives this frame the focus. The page inside is what should have it.
-  addEventListener('focus', () => document.querySelector('iframe')?.focus());
+  // Safari only allows this once a key has been pressed here, so the first key does it again.
+  const focusPage = () => document.querySelector('iframe')?.focus();
+  addEventListener('keydown', focusPage);
   parent.postMessage({ from: 'page', type: 'ready' }, '*');
 </script>
 </body>

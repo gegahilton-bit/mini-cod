@@ -376,7 +376,7 @@ math { font-size: 1.08em; }
 .dialog header { display: flex; align-items: center; justify-content: space-between; margin-right: -0.5rem; }
 .dialog h2 { font-size: 1.25rem; }
 .dialog h3 { margin-bottom: 0.25rem; font-size: 1rem; }
-.dialog section .row { justify-content: space-between; }
+.dialog section > .row { justify-content: space-between; }
 .dialog select, .dialog textarea { width: 100%; }
 .dialog textarea { display: block; resize: vertical; }
 .dialog .quiet { margin-top: 0.25rem; }
