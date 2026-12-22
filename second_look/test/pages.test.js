@@ -326,6 +326,41 @@ test('pages that lock people out are a problem', () => {
   assert.deepEqual(describe([], prepared, { starts: 2 }).problems, []);
 });
 
+test('the model is told where a message comes from that opens again and again, and which condition leads to it', () => {
+  const source = withCode('<p>Hi</p>', `let left = 0;
+function over() {
+  alert('Game over');
+}
+function step() {
+  if (left
+    <= 0) {
+    over();
+  }
+}
+if (left) alert('one'); if (!left) alert('two');
+if (left === 0) {
+  addEventListener('click', () => {
+    alert('three');
+  });
+}`);
+  const prepared = preparePage(source, { acorn, testing: true });
+  const lineIn = (html, text) => html.slice(0, html.indexOf(text)).split('\n').length;
+  /** `way` has the lines from the one that opens the message to the one where it began, after one of the code that was put in. */
+  const again = (way, more = {}) => describe([{ type: 'storm', message: 'x', use: 'alert', ...more, lines: ['tools.storm(', ...way].map((text) => lineIn(prepared.html, text)) }], prepared).problems[0];
+
+  const early = again(["alert('Game over')", 'over();\n  }'], { early: true });
+  assert.deepEqual([early.line, early.code], [lineIn(source, "alert('Game over')"), "alert('Game over');"]);
+  assert.match(early.hint, new RegExp(`before anything is clicked or pressed, because the condition at line ${lineIn(source, 'if (left\n')} is true from the start: \`left <= 0\``));
+  assert.match(again(["alert('Game over')", 'over();\n  }']).hint, /It comes back because the condition at line \d+ stays true: `left <= 0`\. Stop the timer/);
+
+  const unknown = 'Nothing else can be used while it does. Stop the timer before the message is shown.';
+  assert.equal(again(["alert('Game over')"]).hint, unknown);
+  assert.equal(again(["alert('two')"]).hint, unknown, 'there are two conditions in this line');
+  assert.equal(again(["alert('three')"]).hint, unknown, 'this one only has to be true for the listener to be added');
+  assert.equal(again([], { early: true }).hint, 'It opens before anything is clicked or pressed. Check what the code does when the page opens.');
+  assert.deepEqual([again([]).line, again(["alert('two')"], { use: 'prompt' }).line], [undefined, lineIn(source, "alert('two')")]);
+});
+
 test('a forgotten variable is a mistake, a missing browser feature is not', () => {
   const prepared = preparePage(page, { acorn });
   const errors = (...messages) => describe(messages.map((message) => ({ type: 'error', name: message.split(':')[0], message, line: 0 })), prepared, {}).problems.map((p) => p.text);
@@ -338,6 +373,7 @@ test('the model is told where a name is declared, and what is not on the page', 
   const code = 'let best = 0, size = 5;\nfunction setUp() {\n  const wide = 9;\n  class Ball {}\n}\nsetUp();';
   const source = withCode('<p id="there"></p>', code);
   const hint = (message, html = source, controls = []) => describe([{ type: 'error', name: message.split(':')[0], message, line: 5 }, ...controls], preparePage(html, { acorn })).problems.at(-1).hint;
+  for (const message of ['RangeError: Maximum call stack size exceeded', 'InternalError: too much recursion']) assert.match(hint(message), /^A function calls itself/);
   assert.match(hint('ReferenceError: wide is not defined'), /^It is declared at line 7, `const wide = 9;`, but that only counts inside the function/);
   assert.match(hint("ReferenceError: Can't find variable: Ball"), /declared at line 8, `class Ball \{\}`, but that only counts inside/);
   for (const name of ['size', 'setUp']) assert.match(hint(`ReferenceError: ${name} is not defined`), /declared at line [56], `.+`, but this code runs before that\./);

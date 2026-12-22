@@ -64,7 +64,7 @@ export class Setup {
     this.root.replaceChildren(h('div.setup', null,
       h('h1', { tabindex: -1 }, spare ? 'Get a model without limits' : 'Choose where the model runs'),
       h('p', null, spare
-        ? 'A model on this computer can be used as much as you like. It takes over by itself whenever the free online requests are used up.'
+        ? 'A model on your computer can be used as much as you like. It takes over by itself whenever the free online requests are used up.'
         : 'Second Look needs an AI model to talk to. All of these are free.'),
       !spare && tabs, this.body,
       canClose && h('button.button', { type: 'button', onclick: () => this.onClose() }, 'Back to the chat')));

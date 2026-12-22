@@ -28,10 +28,13 @@ export function pageHook({ limit }) {
     tell(type, data);
   };
   // The page is a data: address, so its own lines can be told apart from those of a library.
+  /** The lines that led to an error, the innermost first. */
+  const linesOf = (error) => String(error?.stack ?? '').split('\n').filter((text) => text.includes('data:text/html'))
+    .map((text) => Number(/:(\d+):\d+\)?$/.exec(text)?.[1]) || 0);
+  tools.linesOf = linesOf;
   const lineOf = (error, event) => {
     if (event.lineno && String(event.filename).startsWith('data:text/html')) return event.lineno;
-    const frame = String(error?.stack ?? '').split('\n').find((text) => text.includes('data:text/html'));
-    return Number(/:(\d+):\d+\)?$/.exec(frame ?? '')?.[1]) || 0;
+    return linesOf(error)[0] ?? 0;
   };
   const fail = (error, event) => {
     if (error?.endlessLoop) return;
@@ -97,16 +100,20 @@ export function pageHook({ limit }) {
   // over, would lock people out of the page, so after a few times it stays shut until they do something.
   const MOST = 5;
   let box = { text: '', times: 0, closed: 0 };
-  const didSomething = () => { box.times = 0; };
+  let touched = false;
+  const early = new Set(); // The messages that came before anything was clicked or pressed.
+  const didSomething = () => { touched = true; box.times = 0; };
+  tools.storm = (message, use, lines) => report('storm', { message: message.slice(0, 200), use, lines, early: early.has(message) });
   for (const name of ['alert', 'confirm', 'prompt']) {
     tools.dialogs[name] = window[name].bind(window);
     window[name] = (text = '', ...rest) => {
       const message = String(text);
       const opened = clock();
+      if (!touched) early.add(message);
       if (message !== box.text || tools.now() - box.closed > 500) box = { text: message, times: 0, closed: 0 };
       if (++box.times >= MOST) {
         box.closed = tools.now();
-        if (box.times === MOST) report('storm', { message: message.slice(0, 200), use: name });
+        if (box.times === MOST) tools.storm(message, name, linesOf(new Error()));
         if (name === 'prompt') throw quit('Cancelled.'); // The page would go on asking until it gets an answer.
         return name === 'alert' ? undefined : false;
       }

@@ -268,7 +268,7 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
     assert.match(await fixed.locator('.tag').innerText(), /Page tested and fixed: 2 problems found, none left/, 'it has a dead button as well');
     assert.equal(await page.locator('#panel h2').innerText(), 'Fixed');
     assert.equal(await page.locator('.panel-notice').innerText(), '');
-    assert.match(ollama.log.at(-1).body.messages.at(-1).content, /made for the request: “Too many boxes”[\s\S]+“Game over” opens again and again/);
+    assert.match(ollama.log.at(-1).body.messages.at(-1).content, /made for the request: “Too many boxes”[\s\S]+“Game over” opens again and again, at line \d+: `setInterval\(.+`\. It opens before anything is clicked or pressed\./);
   });
 
   test('a fix that was asked for is tried out, and one that does not help is not shown', async () => {
@@ -528,6 +528,7 @@ ${code}
     );
     assert.match(anywhere.join(), /burst is not defined/);
     assert.deepEqual(again.map(([text]) => text), ['The message “Time is up!” opens again and again']);
+    assert.match(again[0][1], /comes back because the condition at line \d+ stays true: `left <= 0`/);
     assert.deepEqual(good, []);
   });
 

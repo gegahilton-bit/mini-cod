@@ -121,12 +121,13 @@ export function scriptsIn(html) {
 export function preparePage(html, { testing = false, limit = 2500, acorn = null, base = '' } = {}) {
   let unreadable = acorn ? false : undefined;
   const declared = new Map();
+  const branches = [];
   let guarded = '';
   let done = 0;
   for (const { code, start: from, sourceType } of acorn ? scriptsIn(html) : []) {
     let safe = code;
     try {
-      safe = guardLoops(acorn, code, sourceType, countLines(html, from), declared);
+      safe = guardLoops(acorn, code, sourceType, countLines(html, from), { declared, branches });
     } catch {
       unreadable = true;
     }
@@ -148,6 +149,12 @@ export function preparePage(html, { testing = false, limit = 2500, acorn = null,
     declared,
     /** Turns a line number reported by the browser into one of the page as it was written. */
     sourceLine: (line) => (line < start ? line : line - added >= start ? line - added : 0),
+    /** What has to be true for a line to be run, as { line, test }: the innermost `if` around it in its function. Null when there is none, or no telling. */
+    conditionAt(line) {
+      const around = branches.filter(({ from, to }) => from <= line && line <= to).sort((a, b) => a.end - a.start - (b.end - b.start));
+      const [inner] = around;
+      return inner?.test && around.every(({ start, end }) => start <= inner.start && inner.end <= end) ? inner : null;
+    },
   };
 }
 
@@ -157,8 +164,11 @@ function countLines(text, end) {
   return lines;
 }
 
-/** Adds a call to the guard in every loop and in every function that calls itself. Notes in `declared` which names there are. */
-export function guardLoops(acorn, code, sourceType, firstLine = 1, declared = new Map()) {
+/**
+ * Adds a call to the guard in every loop and in every function that calls itself. Notes in `declared` which names there are,
+ * and in `branches` the code of every `if` and every function, the former with its condition as `test`.
+ */
+export function guardLoops(acorn, code, sourceType, firstLine = 1, { declared = new Map(), branches = [] } = {}) {
   const tree = acorn.parse(code, { ecmaVersion: 'latest', sourceType, locations: true });
   const lineOf = (node) => firstLine + node.loc.start.line - 1;
   const guard = (node, use = '') => `globalThis.__loopGuard?.(${lineOf(node)}${use && `, '${use}'`})`;
@@ -173,6 +183,12 @@ export function guardLoops(acorn, code, sourceType, firstLine = 1, declared = ne
     if (/^(VariableDeclarator|(Function|Class)Declaration)$/.test(node.type) && node.id?.name && declared.get(node.id.name)?.inside !== '') {
       const inside = !outermost.has(node) ? 'part' : sourceType === 'module' ? 'module' : '';
       declared.set(node.id.name, { line: lineOf(node), inside });
+    }
+    const branch = node.type === 'IfStatement' ? node.consequent : /Function/.test(node.type) && node.body;
+    if (branch) {
+      const { start, end, loc } = branch;
+      const test = node.test ? code.slice(node.test.start, node.test.end).replace(/\s+/g, ' ') : '';
+      branches.push({ start, end, from: firstLine + loc.start.line - 1, to: firstLine + loc.end.line - 1, line: lineOf(node), test });
     }
     if (LOOPS.has(node.type)) {
       if (node.body.type === 'BlockStatement') insert(node.body.start + 1, `${guard(node)};`);
@@ -271,7 +287,8 @@ export function openPage(parent, prepared, { testing = false, title = 'Page', on
 /** The page can send whatever it likes, so nothing is taken for granted about what arrives. */
 function tidy(data) {
   const texts = Object.fromEntries(['type', 'name', 'message', 'url', 'tag', 'use', 'label', 'code', 'word', 'text'].map((key) => [key, String(data[key] ?? '').slice(0, 500)]));
-  return { ...data, ...texts, line: Number(data.line) || 0 };
+  const lines = Array.isArray(data.lines) ? data.lines.slice(0, 20).map((line) => Number(line) || 0) : [];
+  return { ...data, ...texts, line: Number(data.line) || 0, lines };
 }
 
 /**

@@ -49,11 +49,13 @@ export function describe(events, prepared, { loaded = true, starts = 1, before, 
       : { kind: 'stuck', text: 'A loop never ends, which would freeze the page', ...at(line), hint: 'Make sure this loop always finishes, or move its work into requestAnimationFrame.' });
   }
 
-  for (const { type, message, use } of events) {
+  for (const { type, message, use, lines: way = [], early } of events) {
     if (type !== 'storm') continue;
+    const places = way.map(prepared.sourceLine).filter(Boolean); // From the line that opens it to the one where it all began.
+    const place = at(places[0]);
     add(use === 'prompt'
-      ? { kind: 'storm', text: `The question “${message}” opens again and again`, hint: 'Stop asking when prompt() returns null, which means that the person has cancelled.' }
-      : { kind: 'storm', text: `The message “${message}” opens again and again`, hint: 'Nothing else can be used while it does. Check what the code does before the first click or key press, and stop the timer before a message is shown.' });
+      ? { kind: 'storm', text: `The question “${message}” opens again and again`, ...place, hint: 'Stop asking when prompt() returns null, which means that the person has cancelled.' }
+      : { kind: 'storm', text: `The message “${message}” opens again and again`, ...place, hint: whyAgain(places, early, prepared) });
   }
   if (starts > 2) {
     add({ kind: 'storm', text: 'The page keeps loading itself again', hint: 'Check what the code does before the first click or key press.' });
@@ -127,6 +129,16 @@ const WHERE = {
   module: 'nothing outside of a module can see its names. Leave out type="module".',
 };
 
+/** Why a message may come back again and again. The condition that leads to it is often a few lines or a function away. */
+function whyAgain(places, early, { conditionAt }) {
+  const { line, test } = places.map(conditionAt).find(Boolean) ?? {};
+  const condition = test && `the condition at line ${line} ${early ? 'is true from the start' : 'stays true'}: \`${test.slice(0, 400)}\``;
+  if (early) {
+    return `It opens before anything is clicked or pressed${condition ? `, because ${condition}. Work out which part of it is true with the first values, and change that.` : '. Check what the code does when the page opens.'}`;
+  }
+  return `Nothing else can be used while it does. ${condition ? `It comes back because ${condition}. ` : ''}Stop the timer before the message is shown.`;
+}
+
 /** What the model should know about an error, because it would have to search for it in the whole page. */
 function explain(message, { declared, unreadable }, at, controls) {
   const [, one, other] = /^ReferenceError: (?:([\w$]+) is not defined|Can't find variable: ([\w$]+))/.exec(message) ?? [];
@@ -134,6 +146,9 @@ function explain(message, { declared, unreadable }, at, controls) {
     const place = declared?.get(one ?? other);
     if (!place) return unreadable === false ? 'It is never declared. Declare it, or use the name that was meant.' : '';
     return `It is declared at line ${place.line}, \`${at(place.line).code}\`, but ${WHERE[place.inside]}`;
+  }
+  if (/^RangeError.*call stack|too much recursion/i.test(message)) {
+    return 'A function calls itself, or two call each other, without end. Something has to change before each call, so that it stops at some point.';
   }
   if (!/^TypeError.*\bnull\b/.test(message)) return '';
   const [unknown, late] = ['unknown', 'late'].map((key) => [...new Set(controls.flatMap((round) => namesIn(round[key])))].slice(0, 3));

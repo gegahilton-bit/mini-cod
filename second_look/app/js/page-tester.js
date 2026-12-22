@@ -7,7 +7,7 @@ export function pageTester(tools) {
   const { all, shown, visible, hears } = controls;
   // Looked up before the page can use these names for things of its own.
   const {
-    addEventListener, Array, Boolean, CanvasRenderingContext2D, console, Date: RealDate, Element, Event, getComputedStyle,
+    addEventListener, Array, Boolean, CanvasRenderingContext2D, console, Date: RealDate, Element, Error, Event, getComputedStyle,
     HTMLCanvasElement, InputEvent, KeyboardEvent, Map, Math, MessageChannel, MouseEvent, Number, Object, parseFloat, performance,
     PointerEvent, Promise, Proxy, Reflect, scrollBy, Set, String, Uint32Array, WeakMap,
   } = window;
@@ -111,7 +111,7 @@ export function pageTester(tools) {
         running = null;
         self.times = said && said === self.message ? self.times + 1 : 1;
         self.message = said;
-        if (said && self.times === 5 && ms <= 2000) tell('storm', { message: said, use: 'alert' });
+        if (said && self.times === 5 && ms <= 2000) tools.storm(said, 'alert', self.lines);
       }
     }, ms, { every: repeats ? ms : 0 });
   };
@@ -150,6 +150,7 @@ export function pageTester(tools) {
   // After a message, some games load themselves again. That takes a moment of real time.
   const rest = (message) => {
     said = String(message);
+    if (running?.times === 4) running.lines = tools.linesOf(new Error()); // It may be the fifth time in a row.
     checkWords(said);
     if ([...document.scripts].some((script) => /\breload\b|location/.test(script.textContent))) nap = 60;
   };
