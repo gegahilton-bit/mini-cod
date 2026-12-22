@@ -6,7 +6,7 @@ import { showCode } from './code-block.js';
 import { copyText, explain, h, icon, iconButton } from './dom.js';
 import { MarkdownView } from './markdown.js';
 import { findPage } from './pages.js';
-import { count, formatDuration, formatSize } from './text.js';
+import { count, formatDuration, formatMoment, formatSize } from './text.js';
 
 // ---------------------------------------------------------------- the user's messages
 
@@ -140,6 +140,15 @@ const NEXT_STEP = {
   'no-model': ['Choose a model', 'openSetup'],
   memory: ['Choose a smaller model', 'openSetup'],
   'too-long': ['Open Settings', 'openSettings'],
+  limit: ['Get a model without limits', 'openSpare'],
+};
+
+/** Why a model on this computer stood in for the one that was chosen. */
+const INSTEAD = {
+  limit: 'The free online requests are used up',
+  rush: 'There were too many online requests in a short time',
+  busy: 'The online model is too busy',
+  unreachable: 'The online model could not be reached',
 };
 
 export class ReplyView {
@@ -205,7 +214,7 @@ export class ReplyView {
   #showActivity(running) {
     this.activity.hidden = !running;
     if (!running) return;
-    const { activity, check, elsewhere } = this.message;
+    const { activity, check, elsewhere, pause } = this.message;
     if (activity !== this.#doing) {
       this.#doing = activity;
       this.#since = Date.now();
@@ -219,19 +228,28 @@ export class ReplyView {
       testing: 'Opening the page and trying it out',
       fixing: `Found ${count(check?.problems.length ?? 1, 'problem')}, fixing the page${check?.progress ? ` (${Math.round(check.progress * 100)}%)` : ''}`,
     }[activity] ?? 'Working';
-    const line = `${text}${seconds >= 3 && !elsewhere ? `, ${formatDuration(seconds)}` : ''}`;
+    let line = `${text}${seconds >= 3 && !elsewhere ? `, ${formatDuration(seconds)}` : ''}`;
+    if (pause) {
+      const left = formatDuration((pause.until - Date.now()) / 1000);
+      line = pause.kind === 'busy' ? `The model is busy. Asking again in ${left}` : `Too many requests in a short time. Going on in ${left}`;
+    }
     if (this.activity.lastChild?.textContent !== line) this.activity.replaceChildren(icon('ticks'), h('span', null, line));
   }
 
   #showResult(running) {
-    const { status, note, error, check, dropped, seconds, model } = this.message;
-    const key = JSON.stringify([running, status, note, error, dropped, !running && check]);
+    const { status, note, error, check, dropped, seconds, model, instead } = this.message;
+    const key = JSON.stringify([running, status, note, error, dropped, instead, !running && check]);
     if (key === this.#resultKey) return;
     this.#resultKey = key;
     this.result.replaceChildren();
     const add = (...items) => this.result.append(...items.filter(Boolean));
 
     if (dropped) add(h('p.note', null, `This chat is longer than the model’s memory, so the first ${count(dropped, 'message')} ${dropped === 1 ? 'was' : 'were'} left out.`));
+    if (instead) {
+      const did = instead.task === 'repair' ? ['is fixing the page', 'went on with the page'] : ['is answering', 'answered'];
+      const back = instead.retryAt > Date.now() ? ` They come back ${formatMoment(instead.retryAt)}.` : '';
+      add(h('p.note', null, `${INSTEAD[instead.kind]}, so ${instead.model} on this computer ${did[running ? 0 : 1]}.${instead.kind === 'limit' ? back : ''}`));
+    }
     if (running) return;
     if (note === 'cut') {
       add(h('p.note', null, 'The answer stopped here because it ran out of room. A larger memory size in Settings gives it more. ',

@@ -113,10 +113,10 @@ test('settings survive a reload, and damaged ones fall back to the defaults', ()
     Object.assign(settings, { testPages: false, connection: { kind: 'ollama', url: '' } });
     settings.models.ollama = 'x:1b';
     saveSettings(settings);
-    assert.deepEqual(loadSettings(), settings);
-    kept.set('second-look', '{"theme":5,"connection":"yes","models":null,"instructions":"Hi"}');
-    const { theme, connection, models, instructions } = loadSettings();
-    assert.deepEqual({ theme, connection, models, instructions }, { theme: 'system', connection: null, models: {}, instructions: 'Hi' });
+    assert.deepEqual(loadSettings(), { ...settings, connections: { ollama: settings.connection } }, 'the connection is also known by its kind');
+    kept.set('second-look', '{"theme":5,"connection":"yes","connections":7,"models":null,"instructions":"Hi"}');
+    const { theme, connection, connections, models, instructions } = loadSettings();
+    assert.deepEqual({ theme, connection, connections, models, instructions }, { theme: 'system', connection: null, connections: {}, models: {}, instructions: 'Hi' });
     kept.set('second-look', '{broken');
     assert.equal(loadSettings().theme, 'system');
     loadSettings().models.changed = true;

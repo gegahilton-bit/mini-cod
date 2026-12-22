@@ -178,6 +178,17 @@ export function formatDuration(seconds) {
   return `${Math.floor(whole / 60)} min${rest ? ` ${rest} s` : ''}`;
 }
 
+/** A time to come: "at 14:30", "at midnight", "on Tuesday at 08:00" or "on 3 January" */
+export function formatMoment(time, now = Date.now()) {
+  const date = new Date(time);
+  const midnight = new Date(now).setHours(24, 0, 0, 0);
+  if (Math.abs(time - midnight) < 60000) return 'at midnight';
+  const clock = `at ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  if (time < midnight) return clock;
+  if (time - now < 6 * 864e5) return `on ${date.toLocaleDateString('en-GB', { weekday: 'long' })} ${clock}`;
+  return `on ${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`;
+}
+
 /** "1 button", "3 buttons" */
 export function count(n, one, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;

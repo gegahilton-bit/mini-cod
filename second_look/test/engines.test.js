@@ -252,8 +252,11 @@ test('OpenAI-compatible: servers that ignore streaming or refuse tools still wor
 test('OpenAI-compatible: problems are explained', async () => {
   const cases = [
     [{ status: 401, chunks: ['{"error":{"message":"No auth credentials found","code":401}}'] }, 'key'],
-    [{ status: 429, chunks: ['{"error":{"message":"Rate limit exceeded: free-models-per-day. Add 10 credits"}}'] }, 'limit', /tomorrow/],
-    [{ status: 429, chunks: ['{"error":{"message":"Rate limit exceeded: free-models-per-min."}}'] }, 'limit', /minute/],
+    [{ status: 429, chunks: ['{"error":{"message":"Rate limit exceeded: free-models-per-day. Add 10 credits"}}'] }, 'limit', /used up\. You can continue (at|on) .+ no limits/],
+    [{ status: 429, chunks: ['{"error":{"message":"Rate limit exceeded: free-models-per-min."}}'] }, 'rush', /minute/],
+    [{ status: 429, chunks: ['{"error":{"message":"Provider returned error","metadata":{"raw":"x is temporarily rate-limited upstream"}}}'] }, 'busy'],
+    [{ status: 429, chunks: ['{"error":{"message":"Slow down","metadata":{"limit_source":"upstream_provider_shared_pool"}}}'] }, 'busy'],
+    [{ status: 402, chunks: ['{"error":{"message":"Insufficient credits"}}'] }, 'limit', /no credit/],
     [{ status: 404, chunks: ['{"error":{"message":"No endpoints found matching your data policy (Free model training)."}}'] }, 'privacy', /settings\/privacy/],
     [{ status: 404, chunks: ['{"error":{"message":"No endpoints found for x"}}'] }, 'no-model'],
     [{ status: 503, chunks: ['upstream down'] }, 'busy'],
@@ -265,6 +268,45 @@ test('OpenAI-compatible: problems are explained', async () => {
   for (const [reply, kind, pattern] of cases) {
     server = await fakeServer({ '/chat/completions': reply });
     await assert.rejects(collect(createEngine({ kind: 'openrouter', url: server.url, key: 'k' }).chat({ model, messages: say, context: 1 })), failsWith(kind, pattern));
+    await server.close();
+  }
+  server = undefined;
+});
+
+test('it is known when a limit ends', async () => {
+  const minute = Date.now() + 60000;
+  const about = (reset) => JSON.stringify({ error: { message: 'Rate limit exceeded: free-models-per-min.', metadata: { headers: { 'X-RateLimit-Reset': reset } } } });
+  const cases = [
+    [{ chunks: [about(String(minute))] }, minute],
+    [{ chunks: [about(Math.floor(minute / 1000))] }, Math.floor(minute / 1000) * 1000],
+    [{ chunks: ['slow down'], headers: { 'retry-after': '60' } }, minute],
+    [{ chunks: ['slow down'], headers: { 'retry-after': new Date(minute).toUTCString() } }, minute],
+    [{ chunks: ['slow down'], headers: { 'retry-after': 'later' } }, 0],
+    [{ chunks: [about('soon')] }, 0],
+    [{ chunks: ['{"error":{"message":"free-models-per-day"}}'] }, new Date().setUTCHours(24, 0, 0, 0)],
+  ];
+  for (const [reply, expected] of cases) {
+    server = await fakeServer({ '/chat/completions': { status: 429, ...reply } });
+    const { retryAt } = await collect(createEngine({ kind: 'openrouter', url: server.url }).chat({ model, messages: say, context: 1 })).catch((error) => error);
+    assert.ok(Math.abs(retryAt - expected) < 3000, `${JSON.stringify(reply)}: ${retryAt - expected}`);
+    await server.close();
+  }
+  // Ollama has limits only for models that run on its own computers.
+  server = await fakeServer({ '/api/chat': { status: 429, chunks: ['{"error":"you have reached your usage limit"}'] } });
+  await assert.rejects(collect(createEngine({ kind: 'ollama', url: server.url }).chat({ model, messages: say, context: 1 })), failsWith('limit', /online models .* no limits/));
+});
+
+test('OpenRouter: the free requests of today are counted', async () => {
+  const replies = [
+    [{ data: { free_model_daily_requests: { limit: 50, remaining: 31, used: 19 } } }, { left: 31, limit: 50 }],
+    [{ data: { free_model_daily_requests: { limit: 50, remaining: -2, used: 52 } } }, { left: 0, limit: 50 }],
+    [{ data: { is_free_tier: true } }, null],
+    ['null', null],
+  ];
+  for (const [reply, expected] of replies) {
+    server = await fakeServer({ '/key': reply });
+    assert.deepEqual(await createEngine({ kind: 'openrouter', url: server.url, key: 'k' }).quota(), expected);
+    assert.equal(await createEngine({ kind: 'custom', url: server.url }).quota(), null);
     await server.close();
   }
   server = undefined;

@@ -3,22 +3,25 @@
 //   engine.models()          what can be used, and what each model is able to do
 //   engine.chat({ ... })     yields { type: 'thinking' | 'text', text }, { type: 'tool', id, name, args }
 //                            and finally { type: 'end', reason: 'stop' | 'length', tokens, seconds }
+//   engine.quota()           how many free requests are left today, where there is such a limit
 //
 // Messages use one neutral shape: { role, text, thinking?, images?, calls?, callId?, name? }.
 
 import { readEvents, readJsonLines } from './streams.js';
-import { ThinkSplitter, newId } from './text.js';
+import { ThinkSplitter, formatMoment, newId } from './text.js';
 
 export const OLLAMA_URL = 'http://127.0.0.1:11434';
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1';
 
-/** A problem worth explaining. `kind` lets the interface offer the right next step. */
+/**
+ * A problem worth explaining. `kind` lets the interface offer the right next step. `retryAt` is when the
+ * server takes requests again, in milliseconds since 1970, or 0 when that is not known.
+ */
 export class EngineError extends Error {
-  constructor(kind, message, detail = '') {
+  constructor(kind, message, detail = '', retryAt = 0) {
     super(message);
     this.name = 'EngineError';
-    this.kind = kind;
-    this.detail = detail;
+    Object.assign(this, { kind, detail, retryAt });
   }
 }
 
@@ -103,7 +106,7 @@ class Ollama {
     let end = null;
     try {
       for await (const part of readJsonLines(response)) {
-        if (part.error) throw this.#explain(200, part.error, model);
+        if (part.error) throw this.#explain(200, { detail: String(part.error) }, model);
         const message = part.message ?? {};
         if (message.thinking) yield { type: 'thinking', text: message.thinking };
         if (message.content) yield* pieces(splitter.push(message.content));
@@ -175,7 +178,7 @@ class Ollama {
       if (signal?.aborted) throw error;
       throw new EngineError('unreachable', 'Ollama is not answering. Check that it is running on this computer.', String(error?.message ?? error));
     }
-    if (!response.ok) throw this.#explain(response.status, await errorText(response), { id: body?.model });
+    if (!response.ok) throw this.#explain(response.status, await readProblem(response), { id: body?.model });
     return response;
   }
 
@@ -190,10 +193,10 @@ class Ollama {
     if (/dial tcp|no such host|time ?out|deadline exceeded|unreachable|connection re(set|fused)/i.test(detail)) {
       return new EngineError('failed', 'Ollama could not reach its library. Check the internet connection and start the download again.', detail);
     }
-    return this.#explain(200, detail, { id: name });
+    return this.#explain(200, { detail }, { id: name });
   }
 
-  #explain(status, detail, model) {
+  #explain(status, { detail, retryAt }, model) {
     if (/more system memory|out of memory|unable to allocate|cannot allocate|resource limitations/i.test(detail)) {
       return new EngineError('memory', 'This model needs more memory than the computer has free. Close other programs, or choose a smaller model.', detail);
     }
@@ -201,6 +204,8 @@ class Ollama {
       return new EngineError('no-model', `Ollama has no model called “${model.id}”.`, detail);
     }
     if (status === 404) return this.#notOllama(detail);
+    // Only the models that run on Ollama's own computers have limits.
+    if (status === 429 || status === 402) return usedUp('Ollama’s online models cannot be used any more for now.', detail, retryAt);
     if (status === 403) {
       return new EngineError('unreachable', 'Ollama refused this web page. Open the app at http://localhost, or add this page’s address to the OLLAMA_ORIGINS setting.', detail);
     }
@@ -260,6 +265,14 @@ class OpenAiCompatible {
     if (this.kind === 'openrouter') await this.#json('/key', { signal });
   }
 
+  /** Returns { left, limit }, or null where there is no such limit or nothing is known about it. */
+  async quota(signal) {
+    if (this.kind !== 'openrouter') return null;
+    const { data } = (await this.#json('/key', { signal })) ?? {};
+    const { limit, remaining } = data?.free_model_daily_requests ?? {};
+    return limit > 0 && Number.isFinite(remaining) ? { left: Math.max(0, remaining), limit } : null;
+  }
+
   async *chat({ model, messages, tools, think, limit, signal }) {
     const body = { model: model.id, messages: messages.map(toOpenAi), stream: true };
     // OpenRouter turns down more than a model allows. Where it does not say how much that is, let it decide.
@@ -290,7 +303,7 @@ class OpenAiCompatible {
           finished = true;
           break;
         }
-        if (chunk.error) throw this.#explain(Number(chunk.error.code) || 200, messageOf(chunk.error));
+        if (chunk.error) throw this.#explain(Number(chunk.error.code) || 200, aboutError(chunk.error));
         usage = chunk.usage ?? usage;
         const choice = chunk.choices?.[0];
         if (!choice) continue;
@@ -359,22 +372,23 @@ class OpenAiCompatible {
           : `Nothing answered at ${this.url}. Check that the server is running and that it allows requests from web pages (often a setting called CORS).`;
       throw new EngineError('unreachable', message, String(error?.message ?? error));
     }
-    if (!response.ok) throw this.#explain(response.status, await errorText(response));
+    if (!response.ok) throw this.#explain(response.status, await readProblem(response));
     return response;
   }
 
-  #explain(status, detail) {
+  #explain(status, { detail, source, retryAt }) {
     const online = this.kind === 'openrouter';
     if (status === 401) return new EngineError('key', 'The key was not accepted. Copy it again and paste the whole key.', detail);
     if (/data policy|privacy/i.test(detail) && online) {
       return new EngineError('privacy', 'OpenRouter needs your permission to use free models. Allow them at openrouter.ai/settings/privacy, then try again.', detail);
     }
     if (status === 429 || status === 402) {
-      if (/per-day|daily/i.test(detail)) {
-        return new EngineError('limit', 'Today’s free requests are used up. Try again tomorrow, or use a model on your own computer, which has no limit.', detail);
+      if (/per[-_ ]day|daily/i.test(`${detail} ${source}`)) return usedUp('Today’s free requests are used up.', detail, retryAt || nextDay());
+      if (status === 402) return usedUp('The account has no credit left for this model.', detail);
+      if (/upstream|provider returned/i.test(`${detail} ${source}`)) {
+        return new EngineError('busy', 'Too many people are using this model right now. Try again in a moment, or choose another one.', detail, retryAt);
       }
-      if (status === 402) return new EngineError('limit', 'This model is not free, and the account has no credit. Choose another model.', detail);
-      return new EngineError('limit', 'Too many requests right now. Wait a minute and try again.', detail);
+      return new EngineError('rush', 'Too many requests in a short time. Wait a minute and try again.', detail, retryAt);
     }
     if (isTooLong(detail)) {
       return online ? tooLong(detail) : new EngineError('too-long', 'This chat is longer than the server allows. Choose a smaller memory size in Settings, so that old messages are left out sooner, or start a new chat.', detail);
@@ -459,13 +473,39 @@ function* pieces({ thinking, text }) {
   if (text) yield { type: 'text', text };
 }
 
-async function errorText(response) {
+/** Reads what a server says about a problem: { detail, source, retryAt } */
+async function readProblem(response) {
   const body = await response.text().catch(() => '');
+  let error;
   try {
-    return messageOf(JSON.parse(body).error) || body;
+    ({ error } = JSON.parse(body));
   } catch {
-    return body.slice(0, 500) || `HTTP ${response.status}`;
+    // Not JSON, or nothing in it.
   }
+  const about = aboutError(error, response.headers);
+  return { ...about, detail: about.detail || body.slice(0, 500) || `HTTP ${response.status}` };
+}
+
+/** `source` says which limit was reached. OpenRouter writes down when it ends, other servers send a header. */
+function aboutError(error, headers) {
+  const { headers: sent, limit_source: source } = error?.metadata ?? {};
+  const reset = Number(sent?.['X-RateLimit-Reset']);
+  const after = headers?.get('Retry-After') ?? '';
+  const seconds = Number(after);
+  let retryAt = 0;
+  if (reset > 0) retryAt = reset > 1e11 ? reset : reset * 1000; // Some count in seconds.
+  else if (after) retryAt = Number.isFinite(seconds) ? Date.now() + seconds * 1000 : Date.parse(after) || 0;
+  return { detail: messageOf(error), source: String(source ?? ''), retryAt };
+}
+
+/** OpenRouter counts the free requests of a day from midnight to midnight in UTC. */
+function nextDay() {
+  return new Date().setUTCHours(24, 0, 0, 0);
+}
+
+function usedUp(message, detail, retryAt = 0) {
+  const back = retryAt > Date.now() ? ` You can continue ${formatMoment(retryAt)}.` : '';
+  return new EngineError('limit', `${message}${back} A model on your own computer has no limits.`, detail, retryAt);
 }
 
 function messageOf(error) {

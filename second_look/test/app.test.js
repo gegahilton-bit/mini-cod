@@ -9,6 +9,7 @@ import path from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { startFakeOllama } from './fake-ollama.js';
+import { events, fakeServer } from './fake-server.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -74,6 +75,75 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
     await page.waitForSelector('.message:last-child .message-actions');
     return page.locator('.reply').last();
   };
+
+  /** Starts a stand-in for OpenRouter that allows `left` more requests today, and connects the app to it. */
+  const goOnline = async (left, settings = {}) => {
+    const online = { left };
+    const says = (text) => ({ type: 'text/event-stream', chunks: [events({ choices: [{ delta: { content: text } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }, '[DONE]')] });
+    const { url: address, close } = await fakeServer({
+      '/models': { data: [{ id: 'openrouter/free', name: 'Free Models Router', pricing: { prompt: '0', completion: '0' }, context_length: 65536, supported_parameters: ['tools'] }] },
+      '/key': () => ({ data: { free_model_daily_requests: { limit: 50, remaining: online.left, used: 50 - online.left } } }),
+      '/chat/completions': () => {
+        if (online.left) return says(`Online, ${online.left--} left`);
+        return { status: 429, chunks: ['{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day."}}'] };
+      },
+    });
+    await page.evaluate((value) => localStorage.setItem('second-look', value), JSON.stringify({
+      connection: { kind: 'openrouter', url: address, key: 'secret-key' },
+      connections: { ollama: { kind: 'ollama', url: ollama.url, key: '' } },
+      ...settings,
+    }));
+    await page.reload();
+    return { online, close };
+  };
+  /** Waits for the line under the message box to say something. */
+  const place = (wanted) => page.waitForFunction(([source]) => new RegExp(source).test(document.querySelector('#place').textContent), [wanted.source]);
+
+  test('when the free online requests are used up, the model on this computer goes on', async () => {
+    await place(/^Runs on this computer, without limits\.$/);
+    const { online, close } = await goOnline(1, { models: { openrouter: 'openrouter/free', ollama: 'fake:4b' } });
+    try {
+      await place(/^1 of 50 free requests left today\. Then fake:4b on this computer takes over\.$/);
+      assert.match(await (await ask('Hello')).innerText(), /Online, 1 left/);
+      await place(/^Today’s free requests are used up\. fake:4b on this computer answers until they come back\.$/);
+      const reply = await ask('What is the sum?');
+      assert.match(await reply.innerText(), /32\.26[\s\S]+The free online requests are used up, so fake:4b on this computer answered\. They come back (at|on) /);
+      assert.match(await reply.locator('.tag').innerText(), /Worked out with code/);
+      // The next day it is online again by itself.
+      online.left = 50;
+      assert.match(await (await ask('And now?')).innerText(), /Online, 50 left/);
+      await page.reload();
+      await page.waitForSelector('.reply');
+      assert.match(await page.locator('.reply').nth(1).innerText(), /so fake:4b on this computer answered/, 'it is still said after a reload');
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a model without limits can be set up while an online one is in use', async () => {
+    const bare = await startFakeOllama({ delay: 1, models: [] });
+    const { close } = await goOnline(0, { connections: { ollama: { kind: 'ollama', url: bare.url, key: '' } } });
+    try {
+      await place(/^Today’s free requests are used up\. Get a model without limits$/);
+      const reply = await ask('Hello');
+      assert.match(await reply.locator('.error').innerText(), /used up\. You can continue .+ A model on your own computer has no limits\./);
+      await reply.getByRole('button', { name: 'Get a model without limits' }).click();
+      await page.getByRole('button', { name: 'Download qwen3.5:2b' }).click();
+      await place(/qwen3\.5:2b on this computer answers until they come back/);
+      assert.equal(await page.locator('#model').inputValue(), 'openrouter/free', 'the online model stays chosen');
+      assert.match(await (await ask('And now?')).innerText(), /so qwen3\.5:2b on this computer answered/);
+      // The key can be taken out of the browser again.
+      await page.selectOption('#model', '');
+      await page.getByRole('button', { name: 'Forget this key' }).click();
+      await place(/^Runs on this computer, without limits\.$/);
+      assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage }))).includes('secret-key'));
+      assert.deepEqual(errors, []);
+    } finally {
+      await close();
+      bare.stop();
+    }
+  });
 
   test('sums are worked out with code', async () => {
     const reply = await ask('What is the sum?');

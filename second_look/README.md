@@ -18,13 +18,14 @@ goes wrong is sent back to the model to be fixed.
 |---|---------|-------|
 | 1 | Runs open models on your computer with [Ollama](https://ollama.com), LM Studio or llama.cpp, or online with the free models of [OpenRouter](https://openrouter.ai) | `engines.js` |
 | 2 | Works out sums, counts and dates with JavaScript in a sandbox, and shows the code | `runner.js` |
-| 3 | Opens every web page the model writes, presses its buttons and keys, and has errors, endless loops and blank screens repaired | `pages.js`, `assistant.js` |
-| 4 | Says under each answer what was checked. Yellow always means "checked" | `check.js` |
-| 5 | Shows finished pages next to the chat, with their code, and saves them as a file | `page-panel.js` |
-| 6 | Reads text files and, with a model that can see, pictures | `attachments.js` |
-| 7 | Keeps chats in your browser: search, rename, edit and ask again, undo | `store.js`, `sidebar.js` |
-| 8 | Formatted text, tables, maths and coloured code, also while the answer is being written | `markdown.js` |
-| 9 | Light and dark, works on phones and with the keyboard alone | `app.css` |
+| 3 | Opens every web page the model writes, uses its buttons and keys, plays it for up to ten minutes in fast motion, and has errors, endless loops and blank screens repaired | `pages.js`, `page-tester.js`, `assistant.js` |
+| 4 | Never leaves you stuck at a limit: a model on your computer can be used as much as you like, and it takes over when the free online requests are used up | `patience.js`, `assistant.js` |
+| 5 | Says under each answer what was checked. Yellow always means "checked" | `check.js` |
+| 6 | Shows finished pages next to the chat, with their code, and saves them as a file | `page-panel.js` |
+| 7 | Reads text files and, with a model that can see, pictures | `attachments.js` |
+| 8 | Keeps chats in your browser: search, rename, edit and ask again, undo | `store.js`, `sidebar.js` |
+| 9 | Formatted text, tables, maths and coloured code, also while the answer is being written | `markdown.js` |
+| 10 | Light and dark, works on phones and with the keyboard alone | `app.css` |
 
 ## Running
 
@@ -41,8 +42,23 @@ model runs:
 | Choice | Cost | What you write | Needs |
 |---|---|---|---|
 | **This computer** | free, no limits | stays on your computer | [Ollama](https://ollama.com/download) and a download of 3 GB or more. The app suggests a model that fits |
-| **Online** | free, 50 requests a day | goes to OpenRouter and the company that runs the model. Free ones may keep it and train on it | a free OpenRouter key |
+| **Online** | free, up to 50 requests a day | goes to OpenRouter and the company that runs the model. Free ones may keep it and train on it | a free OpenRouter key |
 | **Another server** | up to you | goes to that server | its address |
+
+### Unlimited use
+
+A model on your own computer has no limits. Online, OpenRouter gives a free
+account [50 requests a day and 20 a minute](https://openrouter.ai/docs/api/reference/limits),
+and this app does not get around that. A simple question takes one request, and
+running code or fixing a page takes more. The line under the message box shows how
+many are left. The best of both is an online model with one on your computer in
+reserve:
+
+* When the minute's requests are used up, the app waits and goes on by itself.
+* When the day's requests are used up, or there is no internet, the model on your
+  computer answers. The answer says so, and the online model is back the next day.
+* It never happens the other way round. What you ask a model on your computer is
+  not sent anywhere.
 
 To use another port, set `PORT`. Chats belong to one address, so each port has its own.
 
@@ -63,15 +79,21 @@ question ──► model ──► writes code? ──► sandbox runs it ──
   gives a different number than the code is marked in red.
 * **Pages** run in two nested sandboxed frames. They cannot reach the app, your
   chats or your settings, and can load only a short list of well-known libraries,
-  fonts and picture sites. Every loop gets a guard, so an endless one is stopped
-  and reported instead of freezing the browser.
+  fonts and picture sites. Every loop, and every function that calls itself, gets a
+  guard, so an endless one is stopped and reported instead of freezing the browser.
+  Message boxes that come back over and over are held back as well.
+* **The test** gives a page its own clock. First every button and key is used once.
+  Then the page is played at random while its clock jumps from one timer to the
+  next, so up to ten minutes of play fit into three seconds. That is enough to lose
+  a game or to let the time run out, which is when many mistakes show.
 * **A repair counts only if it helps.** The new version is tested like the first
   one, and the better of the two is kept.
 
 ## Limits
 
 * A page that passes the test runs without errors. That does not show that it
-  does everything you asked for. Facts are never checked.
+  does everything you asked for, and random play does not reach the last level of
+  a game. Facts are never checked.
 * Fixing a page takes as long as writing it again, which can be minutes on a
   computer without a graphics card.
 * In Safari, the first key press in a game may get lost.

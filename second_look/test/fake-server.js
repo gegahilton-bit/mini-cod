@@ -4,6 +4,9 @@ import http from 'node:http';
 export async function fakeServer(routes) {
   const requests = [];
   const server = http.createServer(async (request, response) => {
+    response.setHeader('access-control-allow-origin', '*');
+    response.setHeader('access-control-allow-headers', 'authorization, content-type');
+    if (request.method === 'OPTIONS') return void response.writeHead(204).end();
     let body = '';
     for await (const piece of request) body += piece;
     const seen = { method: request.method, path: request.url, headers: request.headers, body: body && JSON.parse(body) };
@@ -14,9 +17,9 @@ export async function fakeServer(routes) {
       response.writeHead(404).end('404 page not found');
       return;
     }
-    const { status = 200, type = 'application/json', chunks = [], drop = false } =
+    const { status = 200, type = 'application/json', headers = {}, chunks = [], drop = false } =
       typeof reply === 'string' ? { chunks: [reply] } : Array.isArray(reply) || !('chunks' in reply) ? { chunks: [JSON.stringify(reply)] } : reply;
-    response.writeHead(status, { 'content-type': type });
+    response.writeHead(status, { 'content-type': type, ...headers });
     for (const chunk of chunks) {
       if (response.destroyed) return;
       response.write(chunk);

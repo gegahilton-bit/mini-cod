@@ -3,7 +3,8 @@
 const KEY = 'second-look';
 
 const DEFAULTS = {
-  connection: null, // { kind: 'ollama' | 'openrouter' | 'custom', url, key }
+  connection: null, // The one in use: { kind: 'ollama' | 'openrouter' | 'custom', url, key }
+  connections: {}, // The last one of each kind, so that it is easy to go back, and Ollama can stand in.
   models: {}, // The model last used with each kind of connection.
   think: false,
   context: 0, // In tokens. 0 lets the app choose.
@@ -19,11 +20,12 @@ export function loadSettings() {
   } catch {
     // Unreadable or blocked storage. The defaults are fine.
   }
-  const settings = { ...DEFAULTS, models: {} };
+  const settings = { ...DEFAULTS, models: {}, connections: {} };
   for (const [key, value] of Object.entries(DEFAULTS)) {
     const same = key === 'connection' ? typeof saved[key]?.kind === 'string' : typeof saved[key] === typeof value && saved[key] !== null;
     if (same) settings[key] = saved[key];
   }
+  if (settings.connection) settings.connections[settings.connection.kind] = settings.connection;
   return settings;
 }
 

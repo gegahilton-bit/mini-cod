@@ -7,7 +7,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
-const PORT = Number(process.env.PORT) || 8642;
+const PORT = Number(process.env.PORT || 8642);
 const HOST = process.env.HOST || '127.0.0.1';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'app');
 const TYPES = {
@@ -55,11 +55,19 @@ const server = http.createServer(async (request, response) => {
   pipeline(createReadStream(file), response, () => {});
 });
 
-server.on('error', (error) => {
-  if (error.code !== 'EADDRINUSE') throw error;
-  console.error(`Port ${PORT} is already in use. If Second Look is already running, open http://localhost:${PORT}`);
-  console.error('To use a different port, set the PORT environment variable. Each port keeps its own chats.');
+function stop(...lines) {
+  for (const line of lines) console.error(line);
   process.exit(1);
+}
+
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) stop(`PORT has to be a number from 1 to 65535, not “${process.env.PORT}”.`);
+
+server.on('error', (error) => {
+  if (error.code === 'EADDRINUSE') {
+    stop(`Port ${PORT} is already in use. If Second Look is already running, open http://localhost:${PORT}`,
+      'To use a different port, set the PORT environment variable. Each port keeps its own chats.');
+  }
+  stop(`The app cannot be served at port ${PORT}: ${error.message}`, 'Set the PORT environment variable to use a different port, such as 8642.');
 });
 
 server.listen(PORT, HOST, () => {

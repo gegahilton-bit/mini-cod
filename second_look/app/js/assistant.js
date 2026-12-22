@@ -1,16 +1,21 @@
 // Producing one answer: the model writes, runs code when it helps, and any web page it makes
-// is opened and tried. If the page has problems, the model gets to fix them.
+// is opened and tried. If the page has problems, the model gets to fix them. When an online
+// service has reached a limit, a model on this computer carries on.
 
 import { contradicts } from './code-check.js';
 import { fitMessages } from './context.js';
 import { EngineError } from './engines.js';
 import { fenceLoosePage, findPage, replaceFence } from './pages.js';
+import { chatPatiently, sleep } from './patience.js';
 import { TOOL, codeFrom } from './runner.js';
 import { estimateTokens, isStuck, newId } from './text.js';
 
 const MOST_RUNS = 6;
+const MOST_ROUNDS = 10; // Including calls that could not be used, such as one for a tool that does not exist.
+const NO_MORE = 'No more code can be run. Answer with what is known.';
 const MOST_REPAIRS = 2;
 const TOOL_COST = 320; // Tokens for the description of the tool, measured with Qwen 3.5.
+const PASSED_ON = ['limit', 'rush', 'busy', 'unreachable']; // Problems that another model does not have.
 
 export function systemPrompt({ tools, instructions = '', now = new Date() }) {
   const today = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -50,21 +55,54 @@ function toModel(message, model) {
 
 /**
  * Fills in `reply` for the last message of `history`, calling `onChange` after every change.
- * `run(code, signal)` runs JavaScript and `test(html, signal)` tries out a page; either can be left out.
- * Never throws: problems end up in `reply.error`.
+ * `run(code, signal)` runs JavaScript and `test(html, signal)` tries out a page. `spare(error)` finds
+ * another { engine, model, think, context } for when the first one turns requests down. All three can
+ * be left out. Never throws: problems end up in `reply.error`.
  */
-export async function answer({ engine, model, think, history, instructions, context, reply, signal, run, test, onChange = () => {} }) {
+export async function answer({ engine, model, think, history, instructions, context, reply, signal, run, test, spare, onChange = () => {} }) {
   const started = Date.now();
   try {
     const usable = history.filter((message) => message.role === 'user' || textOf(message));
-    const tools = run && model.tools ? [TOOL] : [];
-    const fit = fitMessages({ system: systemPrompt({ tools: tools.length > 0, instructions }), history: usable.map((message) => toModel(message, model)), context, extra: tools.length ? TOOL_COST : 0 });
-    reply.dropped = fit.dropped;
-    const talk = { engine, model, think, context, room: fit.room, signal, onChange };
-    await write(reply, { ...talk, messages: fit.messages, tools, run });
+    const pause = async (ms, kind) => {
+      reply.pause = { kind, until: Date.now() + ms };
+      onChange();
+      try {
+        await sleep(ms, signal);
+      } finally {
+        delete reply.pause;
+      }
+      onChange();
+    };
+    let talk = { engine, model, think, context, signal, pause, onChange };
+    /** Does `work(talk)`. When the model turns requests down, the spare one does it instead. */
+    const persist = async (work, task) => {
+      try {
+        return await work(talk);
+      } catch (error) {
+        const other = spare && error.turnedDown && PASSED_ON.includes(error.kind) && !reply.instead && (await spare(error));
+        signal?.throwIfAborted();
+        if (!other) throw error;
+        reply.instead = { task, model: other.model.name, kind: error.kind, retryAt: error.retryAt };
+        onChange();
+        talk = { ...talk, ...other };
+        return work(talk);
+      }
+    };
+
+    await persist(async (current) => {
+      const tools = run && current.model.tools ? [TOOL] : [];
+      const { messages, room, dropped } = fitMessages({
+        system: systemPrompt({ tools: tools.length > 0, instructions }),
+        history: usable.map((message) => toModel(message, current.model)),
+        context: current.context,
+        extra: tools.length ? TOOL_COST : 0,
+      });
+      Object.assign(reply, { parts: [], model: current.model.name, dropped });
+      await write(reply, { ...current, messages, room, tools, run });
+    }, 'answer');
     const runs = reply.parts.filter((part) => part.type === 'code' && part.ok && part.computed);
-    reply.mismatch = contradicts(runs.map((part) => part.output), textOf(reply), fit.messages.at(-1).text);
-    if (test) await checkPage(reply, { ...talk, request: usable.at(-1), test });
+    reply.mismatch = contradicts(runs.map((part) => part.output), textOf(reply), toModel(usable.at(-1), model).text);
+    if (test) await checkPage(reply, { request: usable.at(-1), test, persist, signal, onChange });
     reply.status = 'done';
   } catch (error) {
     if (reply.check?.state === 'testing') reply.check.state = 'untested';
@@ -87,6 +125,7 @@ export async function answer({ engine, model, think, history, instructions, cont
 
 async function write(reply, { messages, tools, run, onChange, ...talk }) {
   const results = new Map();
+  let rounds = 0;
   let think = talk.think;
   let nudged = false;
   for (;;) {
@@ -95,7 +134,8 @@ async function write(reply, { messages, tools, run, onChange, ...talk }) {
     onChange();
     const before = reply.parts.length;
     try {
-      turn = await listen({ ...talk, think, messages, tools: results.size < MOST_RUNS ? tools : [], onChange, into: reply });
+      const offered = results.size < MOST_RUNS && rounds < MOST_ROUNDS ? tools : [];
+      turn = await listen({ ...talk, think, messages, tools: offered, onChange, into: reply });
     } catch (error) {
       // Small models sometimes write a tool call that cannot be read. They can still just answer.
       if (!tools.length || !(error instanceof EngineError) || !/tool.?call/i.test(error.detail)) throw error;
@@ -104,7 +144,8 @@ async function write(reply, { messages, tools, run, onChange, ...talk }) {
       continue;
     }
 
-    if (turn.calls.length) {
+    if (turn.calls.length && rounds < MOST_ROUNDS) {
+      rounds++;
       messages = [...messages, { role: 'assistant', text: turn.text, thinking: turn.thinking, calls: turn.calls }];
       for (const call of turn.calls) {
         const text = await runCall(call, { results, reply, run, signal: talk.signal, onChange });
@@ -133,12 +174,16 @@ async function write(reply, { messages, tools, run, onChange, ...talk }) {
 }
 
 /** Listens to one turn of the model and adds what it says to `into.parts`. */
-async function listen({ engine, model, messages, tools, think, context, room, signal, onChange, into }) {
+async function listen({ engine, model, messages, tools, think, context, room, signal, pause, onChange, into }) {
   const turn = { text: '', thinking: '', calls: [], reason: 'stop', stuck: '' };
   const parts = {};
   const since = { text: 0, thinking: 0 };
-  const now = Date.now();
-  for await (const event of engine.chat({ model, messages, tools, think, context, limit: room, signal })) {
+  let begun = Date.now();
+  const rest = async (...args) => {
+    await pause(...args);
+    begun = Date.now();
+  };
+  for await (const event of chatPatiently(engine, { model, messages, tools, think, context, limit: room, signal }, rest)) {
     if (event.type === 'tool') {
       turn.calls.push(event);
     } else if (event.type === 'end') {
@@ -152,7 +197,7 @@ async function listen({ engine, model, messages, tools, think, context, room, si
       }
       turn[type] += text;
       parts[type].text += text;
-      if (type === 'thinking') parts[type].seconds = (Date.now() - now) / 1000;
+      if (type === 'thinking') parts[type].seconds = (Date.now() - begun) / 1000;
       into.activity = type === 'thinking' ? 'thinking' : 'writing';
       onChange();
       if (turn[type].length - since[type] > 400) {
@@ -176,6 +221,7 @@ async function runCall(call, { results, reply, run, signal, onChange }) {
     results.set(`${code}\n// again ${results.size}`, ''); // Counts towards the limit, so this cannot go on forever.
     return result;
   }
+  if (results.size >= MOST_RUNS) return NO_MORE;
   const part = { type: 'code', code, output: '', ok: null, ms: 0 };
   reply.parts.push(part);
   reply.activity = 'running';
@@ -184,14 +230,12 @@ async function runCall(call, { results, reply, run, signal, onChange }) {
   Object.assign(part, { ok, output, ms, computed });
   results.set(code, output);
   onChange();
-  if (results.size >= MOST_RUNS) return `${output}\n\nNo more code can be run. Answer with what is known.`;
-  return output;
+  return results.size < MOST_RUNS ? output : `${output}\n\n${NO_MORE}`;
 }
 
 // ---------------------------------------------------------------- checking
 
-async function checkPage(reply, { request, test, ...talk }) {
-  const { signal, onChange } = talk;
+async function checkPage(reply, { request, test, persist, signal, onChange }) {
   for (const part of reply.parts) if (part.type === 'text') part.text = fenceLoosePage(part.text);
   const part = reply.parts.findLast((item) => item.type === 'text' && findPage(item.text));
   if (!part) return;
@@ -216,7 +260,7 @@ async function checkPage(reply, { request, test, ...talk }) {
       reply.activity = 'fixing';
       check.progress = 0;
       onChange();
-      const html = await repair(best, { ...talk, request, check, failed });
+      const html = await persist((talk) => repair(best, { ...talk, request, check, failed }), 'repair');
       if (check.tooBig) break;
       if (!html || html === best.html) continue;
       reply.activity = 'testing';
@@ -255,7 +299,7 @@ function isBetter(report, than) {
 }
 
 /** Asks the model for a corrected page. Returns '' when what comes back cannot be used. */
-async function repair({ html, report }, { engine, model, think, context, request, check, failed, signal, onChange }) {
+async function repair({ html, report }, { engine, model, think, context, request, check, failed, signal, pause, onChange }) {
   const list = report.problems.map(({ text, line, code, hint }, index) =>
     [`${index + 1}. ${text}${line ? `, at line ${line}: \`${code}\`` : ''}`, hint].filter(Boolean).join('. '));
   const warning = failed && `An earlier attempt at fixing it led to this instead: ${failed.problems.map(({ text }) => text).join('; ')}`;
@@ -280,7 +324,7 @@ async function repair({ html, report }, { engine, model, think, context, request
   }
   const scratch = { parts: [] };
   const turn = await listen({
-    engine, model, messages, tools: [], think, context, room, signal, into: scratch,
+    engine, model, messages, tools: [], think, context, room, signal, pause, into: scratch,
     onChange() {
       const written = scratch.parts.find((part) => part.type === 'text')?.text.length ?? 0;
       check.progress = Math.min(0.99, written / html.length);

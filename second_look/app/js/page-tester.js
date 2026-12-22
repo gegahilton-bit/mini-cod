@@ -84,11 +84,27 @@ export function pageTester(tools) {
   tools.onStuck = halt; // It would only get stuck again, and each time takes seconds.
 
   let moving = false;
+  let said = ''; // The message that was opened by the timer that is running.
+  let running = null;
   const timer = (repeats) => (callback, delay, ...args) => {
     const ms = Math.max(Number(delay) || 0, repeats ? 4 : 1);
     if (repeats && ms < 500) moving = true;
-    const run = typeof callback === 'function' ? () => callback.apply(window, args) : () => window.eval(String(callback));
-    return add(run, ms, { every: repeats ? ms : 0 });
+    const code = String(callback);
+    // One that nobody stops can open the same message every second for good. One that sets itself again counts too.
+    const self = running?.code === code ? running : { code, message: '', times: 0 };
+    return add(() => {
+      running = self;
+      said = '';
+      try {
+        if (typeof callback === 'function') callback.apply(window, args);
+        else window.eval(code);
+      } finally {
+        running = null;
+        self.times = said && said === self.message ? self.times + 1 : 1;
+        self.message = said;
+        if (said && self.times === 5 && ms <= 2000) tell('storm', { message: said, use: 'alert' });
+      }
+    }, ms, { every: repeats ? ms : 0 });
   };
   window.setTimeout = timer(false);
   window.setInterval = timer(true);
@@ -123,11 +139,14 @@ export function pageTester(tools) {
   // ------------------------------------------------ answering questions
 
   // After a message, some games load themselves again. That takes a moment of real time.
-  const rest = () => { if ([...document.scripts].some((script) => /\breload\b|location/.test(script.textContent))) nap = 60; };
+  const rest = (message) => {
+    said = String(message);
+    if ([...document.scripts].some((script) => /\breload\b|location/.test(script.textContent))) nap = 60;
+  };
   dialogs.alert = rest;
   // Always the same answer would keep some loops going forever, such as "Play again?" or "Guess the number".
   let confirmed = 0;
-  dialogs.confirm = () => { rest(); return ++confirmed % 4 !== 0; };
+  dialogs.confirm = (message) => { rest(message); return ++confirmed % 4 !== 0; };
   const GUESSES = [...Array.from({ length: 100 }, (none, index) => String(index + 1)), ...'etaoinshrdlucmfwypvbgkjqxz'];
   let questions = 0; // Asked in one go.
   dialogs.prompt = (question, value) => {
@@ -336,7 +355,8 @@ export function pageTester(tools) {
   // ------------------------------------------------ playing
 
   // Many mistakes only show later: when the game is lost, the time is up or a card is clicked twice.
-  const LONGEST = 600000; // On the page's clock.
+  const LONGEST = 600000; // On the page's clock, in ms.
+  const ENOUGH = 120000;
   let playing = () => {}; // Notes how long it has been going on.
   const STARTS = /\b(start|play|begin|resume)\b/i;
   const ENDS = /\b(new|restart|reset|again|clear|stop|pause|quit)\b/i;
@@ -348,8 +368,11 @@ export function pageTester(tools) {
     && (element.matches(BUTTONS) || listens(element) || listens(element.parentElement) || getComputedStyle(element).cursor === 'pointer')
     && shown(element));
 
-  /** `time` is how long it may take, on the real clock. `idle` is how long nothing is touched at first. */
-  const play = async (time, idle) => {
+  /**
+   * Plays for `time` ms on the real clock. A slow page gets up to `most`, until enough time has gone by on its own.
+   * `idle` is how long nothing is touched at first.
+   */
+  const play = async ({ time, most, idle }) => {
     const luck = dice(2);
     const any = (list) => list[Math.floor(luck() * list.length)];
     const code = [...document.scripts].map((script) => script.textContent).join('\n');
@@ -362,21 +385,25 @@ export function pageTester(tools) {
 
     const begin = now();
     playing = () => { tried.seconds = Math.round((now() - begin) / 1000); };
-    const end = clock() + time;
+    const start = clock();
+    const goesOn = () => {
+      const played = now() - begin;
+      return !halted && played < LONGEST && clock() - start < (played < ENOUGH ? most : time);
+    };
     fast = true;
     await pause(idle);
     let buttons = targets();
-    const start = buttons.filter((button) => STARTS.test(nameOf(button))).map((button) => under(button)).find(Boolean);
-    if (start) tap(start);
+    const starter = buttons.filter((button) => STARTS.test(nameOf(button))).map((button) => under(button)).find(Boolean);
+    if (starter) tap(starter);
 
-    for (let turn = 0; clock() < end && now() - begin < LONGEST && !halted; turn++) {
+    for (let turn = 0; goesOn(); turn++) {
       if (turn % 4 === 0) buttons = targets();
       const canvas = any(visible('canvas'));
       const field = any(visible(FIELDS));
       if (!tasks.size && !hearsKeys && !canvas && !field && !buttons.length) break; // Nothing can happen any more.
-      // Long games need a stretch in which nothing starts them again.
-      const steady = hearsKeys && turn % 500 >= 100 && turn % 500 < 400;
-      const choice = steady ? 0 : luck();
+      // Long games and timers need a stretch in which nothing stops them or starts them again.
+      const steady = turn % 500 >= 100 && turn % 500 < 400;
+      const choice = steady && hearsKeys ? 0 : luck();
       let held = null;
       if (hearsKeys && choice < 0.65) {
         held = choice < 0.55 ? any(turn % 2 ? [left, right] : [up, down]) : any([SPACE, ENTER]);
@@ -395,7 +422,7 @@ export function pageTester(tools) {
         key('keyup', ENTER, field);
       } else {
         const others = buttons.filter((button) => !ENDS.test(nameOf(button)));
-        const target = any(others.length && luck() > 0.04 ? others : buttons);
+        const target = any(steady || (others.length && luck() > 0.04) ? others : buttons);
         const spot = target?.isConnected && under(target);
         if (spot) tap(spot);
       }
@@ -408,12 +435,12 @@ export function pageTester(tools) {
   addEventListener('message', async (event) => {
     if (event.source !== host) return;
     event.stopImmediatePropagation(); // The page may listen to messages too, but not to these.
-    const { do: wish, again, time } = event.data ?? {};
+    const { do: wish, again, time, most } = event.data ?? {};
     if (wish === 'look') tell('looked', look());
     if (wish !== 'try') return;
     try {
       if (!again) await useEverything();
-      await play(time, again ? 0 : 3000);
+      await play({ time, most, idle: again ? 0 : 3000 });
     } catch (error) {
       console.warn('The page test ended early.', error); // Not the page's fault, so it gets no blame.
     }

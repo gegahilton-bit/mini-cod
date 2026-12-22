@@ -14,7 +14,7 @@ import { SettingsDialog } from './settings-dialog.js';
 import { Setup } from './setup.js';
 import { Sidebar } from './sidebar.js';
 import { MemoryStore, openStore } from './store.js';
-import { makeTitle, newId } from './text.js';
+import { count, makeTitle, newId } from './text.js';
 
 const find = (id) => document.getElementById(id);
 
@@ -30,6 +30,8 @@ let engine = null;
 let models = [];
 let model = null;
 let computer = { memoryGB: 0, appleChip: false };
+let quota = null; // Free online requests today: { left, limit }
+let reserve; // The model on this computer that takes over from an online one. Undefined until it was looked for.
 
 // ---------------------------------------------------------------- the parts of the screen
 
@@ -41,7 +43,8 @@ const view = new ChatView(find('scroller'), find('jump'), {
   retry: retryReply,
   fix: (problems) => send({ text: askForFix(problems), files: [], images: [] }),
   openPage: (message, html) => panel.open(message.id, html),
-  openSetup,
+  openSetup: () => openSetup(),
+  openSpare: () => openSetup({ spare: true }),
   openSettings,
 });
 const panel = new PagePanel(find('panel'), {
@@ -59,9 +62,14 @@ const composer = new Composer({
 const sidebar = new Sidebar({ search: (text) => store.search(text), onRename: renameChat, onRemove: removeChat });
 const setup = new Setup(find('setup'), {
   onDone(connection, id, readyEngine, readyModels) {
-    // A download can finish long after the user has gone back to chatting with something else.
-    if (!setup.isOpen && settings.connection && settings.connection.kind !== connection.kind) {
-      toast(`${id} was downloaded.`);
+    // A download can also finish long after the user has gone back to chatting with an online model.
+    if (settings.connection && settings.connection.kind !== connection.kind && (setup.spare || !setup.isOpen)) {
+      settings.connections[connection.kind] = connection;
+      settings.models[connection.kind] = id;
+      change({});
+      checkLimits();
+      if (setup.isOpen) closeSetup();
+      toast(settings.connection.kind === 'openrouter' ? `${id} is ready, and takes over when the free online requests are used up.` : `${id} was downloaded.`);
       return;
     }
     change({ connection });
@@ -70,11 +78,17 @@ const setup = new Setup(find('setup'), {
     if (setup.isOpen) closeSetup();
     else toast(`${model.name} is ready.`);
   },
+  onForget(kind) {
+    const inUse = settings.connection?.kind === kind;
+    delete settings.connections[kind];
+    change(inUse ? { connection: null } : {});
+    if (inUse) connect();
+  },
   onClose: closeSetup,
 });
 const dialog = new SettingsDialog(find('settings'), settings, {
   onChange: () => change({}),
-  onConnection: openSetup,
+  onConnection: () => openSetup(),
   onClear: clearChats,
 });
 
@@ -91,16 +105,19 @@ find('model').addEventListener('change', (event) => {
   settings.models[settings.connection.kind] = model.id;
   change({});
   composer.setModel(model, settings.think);
+  showPlace();
 });
 addEventListener('hashchange', route);
 addEventListener('visibilitychange', () => {
   // The page may be closed next, so keep what there is.
   if (document.hidden) for (const task of running.values()) save(task.chat);
-  else if (!engine && !setup.isOpen) connect();
+  else if (engine) checkLimits();
+  else if (!setup.isOpen) connect();
 });
 
 function change(values) {
   Object.assign(settings, values);
+  if (settings.connection) settings.connections[settings.connection.kind] = settings.connection;
   saveSettings(settings);
   dispatchEvent(new Event('themechange'));
 }
@@ -130,7 +147,7 @@ async function connect({ first = false } = {}) {
   const controller = new AbortController();
   connecting = controller;
   const late = setTimeout(() => controller.abort(new EngineError('unreachable', 'The model server is taking too long to answer.')), 15000);
-  const connection = settings.connection ?? { kind: 'ollama', url: '' };
+  const connection = settings.connection ?? settings.connections.ollama ?? { kind: 'ollama', url: '' };
   const candidate = createEngine(connection);
   try {
     const found = await candidate.models(controller.signal);
@@ -152,13 +169,64 @@ function connected(readyEngine, readyModels) {
   connecting = null;
   engine = readyEngine;
   models = readyModels;
-  const wanted = settings.models[engine.kind];
-  model = models.find(({ id }) => id === wanted) ?? models.find(({ tools, remote }) => tools && (!remote || engine.kind === 'openrouter')) ?? models[0];
+  quota = null;
+  reserve = undefined;
+  model = pick(models, engine.kind);
   settings.models[engine.kind] = model.id;
   change({});
   showModels();
   showBanner(null);
   composer.setModel(model, settings.think);
+  showPlace();
+  checkLimits();
+}
+
+/** The model used last, or else one that can run code and, with Ollama, is on this computer. */
+function pick(from, kind) {
+  return from.find(({ id }) => id === settings.models[kind]) ?? from.find(({ tools, remote }) => tools && (!remote || kind === 'openrouter')) ?? from[0];
+}
+
+/** Finds a model on this computer to stand in for an online one, or null. */
+async function findSpare() {
+  const spare = createEngine({ kind: 'ollama', url: settings.connections.ollama?.url });
+  const found = await spare.models(AbortSignal.timeout(8000)).catch(() => []);
+  const chosen = pick(found.filter(({ remote }) => !remote), 'ollama');
+  if (!chosen) return null;
+  if (settings.connection?.kind !== 'ollama' && settings.models.ollama !== chosen.id) {
+    settings.models.ollama = chosen.id;
+    change({ connections: { ...settings.connections, ollama: { kind: 'ollama', url: spare.url } } });
+  }
+  // A memory size chosen for a large online model can be far too much for this computer.
+  const sizes = [settings.context, 0].map((context) => contextSize({ context }, spare, chosen, computer.memoryGB));
+  return { engine: spare, model: chosen, think: settings.think && chosen.thinks, context: Math.min(...sizes) };
+}
+
+/** Finds out how much an online model can still be used today, and what comes after that. */
+async function checkLimits() {
+  const asked = engine;
+  if (asked.kind !== 'openrouter') return;
+  const [left, spare] = await Promise.all([asked.quota(AbortSignal.timeout(10000)).catch(() => null), findSpare()]);
+  if (asked !== engine) return;
+  quota = left ?? quota;
+  reserve = spare?.model.id ?? '';
+  showPlace();
+}
+
+/** The line under the message box: where the model runs, and how much it can be used. */
+function showPlace() {
+  find('place').replaceChildren(...(model ? describePlace() : []));
+}
+
+function describePlace() {
+  if (engine.kind === 'custom') return [`Runs on the server at ${new URL(engine.url).host}.`];
+  if (engine.kind === 'ollama' && !model.remote) return ['Runs on this computer, without limits.'];
+  let limits = 'The free requests per day are limited.';
+  if (engine.kind === 'ollama') limits = 'This model runs on Ollama’s computers, which have limits.';
+  else if (quota) limits = quota.left ? `${quota.left} of ${count(quota.limit, 'free request')} left today.` : 'Today’s free requests are used up.';
+  const next = engine.kind === 'ollama' ? pick(models.filter(({ remote }) => !remote), 'ollama')?.id ?? '' : reserve;
+  if (next === undefined) return [limits];
+  if (!next) return [limits, ' ', h('button.link', { type: 'button', onclick: () => openSetup({ spare: true }) }, 'Get a model without limits')];
+  return [`${limits} ${quota?.left === 0 ? `${next} on this computer answers until they come back.` : `Then ${next} on this computer takes over.`}`];
 }
 
 function disconnected(error, first) {
@@ -167,6 +235,7 @@ function disconnected(error, first) {
   model = null;
   models = [];
   showModels();
+  showPlace();
   composer.setModel(null, settings.think);
   showBanner(error);
   if (first && (!settings.connection || error.kind === 'no-model')) openSetup();
@@ -188,15 +257,22 @@ function showBanner(error) {
   if (!error) return banner.replaceChildren();
   if (banner.dataset.message === error.message && banner.children.length) return;
   banner.dataset.message = error.message;
-  banner.replaceChildren(h('p', null, error.message),
-    h('button.button', { type: 'button', onclick: () => connect() }, 'Try again'),
-    h('button.button', { type: 'button', onclick: openSetup }, 'Change the connection'));
+  const { connection, connections, models: { ollama: spare } } = settings;
+  const useSpare = () => {
+    change({ connection: connections.ollama });
+    connect();
+  };
+  const buttons = [['Try again', () => connect()], ['Change the connection', () => openSetup()]];
+  if (connection?.kind === 'openrouter' && connections.ollama && spare) buttons.splice(1, 0, [`Use ${spare} on this computer`, useSpare]);
+  banner.replaceChildren(h('p', null, error.message), ...buttons.map(([text, onclick]) => h('button.button', { type: 'button', onclick }, text)));
 }
 
-function openSetup() {
+/** With `spare`, only for a model on this computer that stands in for the online one. */
+function openSetup({ spare = false } = {}) {
   sidebar.close();
   find('chat').hidden = true;
-  setup.show({ connection: settings.connection, computer, canClose: Boolean(engine || heads.length) });
+  const { connection, connections } = settings;
+  setup.show({ connection, known: connections, computer, canClose: Boolean(engine || heads.length), spare: spare && connection?.kind !== 'ollama' });
 }
 
 function closeSetup() {
@@ -437,6 +513,8 @@ async function write({ chat: target, reply, controller }, { engine: used, model:
     signal: controller.signal,
     run: (code, signal) => runner.run(code, signal),
     test: settings.testPages ? (html, signal) => testPage(html, { signal }) : undefined,
+    // Only from online to this computer, never the other way: what is written here must not leave it unasked.
+    spare: used.kind === 'openrouter' || usedModel.remote ? findSpare : undefined,
     onChange: () => view.refresh(reply),
   });
   clearInterval(saving);
@@ -449,6 +527,7 @@ async function write({ chat: target, reply, controller }, { engine: used, model:
   showState();
   if (chat === target) find('announcer').textContent = reply.status === 'error' ? 'There was a problem.' : 'The answer is finished.';
   if (reply.error?.kind === 'unreachable') connect();
+  else if (engine === used) checkLimits();
 }
 
 // ---------------------------------------------------------------- other tabs

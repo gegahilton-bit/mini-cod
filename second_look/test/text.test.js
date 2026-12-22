@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ThinkSplitter, count, estimateTokens, findFences, formatDuration, formatSize, isStuck, makeTitle, newId } from '../app/js/text.js';
+import { ThinkSplitter, count, estimateTokens, findFences, formatDuration, formatMoment, formatSize, isStuck, makeTitle, newId } from '../app/js/text.js';
 
 const split = (text, size) => {
   const splitter = new ThinkSplitter();
@@ -89,6 +89,11 @@ test('small helpers', () => {
   assert.equal(formatDuration(0.2), '1 second');
   assert.equal(formatDuration(125), '2 min 5 s');
   assert.equal(formatDuration(120), '2 min');
+  const noon = new Date(2026, 5, 10, 12).getTime(); // A Wednesday.
+  assert.match(formatMoment(noon + 3600000, noon), /^at \D*1\D+00/);
+  assert.equal(formatMoment(new Date(2026, 5, 11).getTime(), noon), 'at midnight');
+  assert.match(formatMoment(noon + 20 * 3600000, noon), /^on Thursday at \D*0?8\D+00/);
+  assert.equal(formatMoment(new Date(2026, 6, 1).getTime(), noon), 'on 1 July');
   assert.equal(count(1, 'button'), '1 button');
   assert.equal(count(2, 'box', 'boxes'), '2 boxes');
   assert.equal(estimateTokens(''), 0);

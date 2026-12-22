@@ -38,30 +38,35 @@ export class Setup {
   #outdated = false;
 
   /** `onDone(connection, modelId, engine, models)` is called when a connection works. */
-  constructor(root, { onDone, onClose }) {
-    this.root = root;
-    this.onDone = onDone;
-    this.onClose = onClose;
+  constructor(root, { onDone, onForget, onClose }) {
+    Object.assign(this, { root, onDone, onForget, onClose });
   }
 
   get isOpen() {
     return !this.root.hidden;
   }
 
-  /** `computer` is what server.js says about this computer: { memoryGB, appleChip } */
-  show({ connection, computer, canClose }) {
-    this.connection = connection;
+  /**
+   * `known` has the last connection of each kind, and `computer` is what server.js says about this
+   * computer: { memoryGB, appleChip }. With `spare`, only a model on this computer can be chosen,
+   * which then stands in for the one in use.
+   */
+  show({ connection, known, computer, canClose, spare = false }) {
+    this.known = known;
     this.computer = computer;
-    this.#place = connection?.kind ?? 'ollama';
-    this.address = connection?.kind === 'ollama' ? connection.url ?? '' : '';
+    this.spare = spare;
+    this.#place = spare ? 'ollama' : connection?.kind ?? 'ollama';
+    this.address = known.ollama?.url ?? '';
     this.body = h('div.setup-body');
     const tabs = h('div.places', { role: 'radiogroup', 'aria-label': 'Where the model runs' }, PLACES.map(([kind, name, note]) =>
       h('label', null, h('input', { type: 'radio', name: 'place', value: kind, checked: kind === this.#place, onchange: () => this.#choose(kind) }),
         h('span', null, h('strong', null, name), h('small', null, note)))));
     this.root.replaceChildren(h('div.setup', null,
-      h('h1', { tabindex: -1 }, 'Choose where the model runs'),
-      h('p', null, 'Second Look needs an AI model to talk to. All of these are free.'),
-      tabs, this.body,
+      h('h1', { tabindex: -1 }, spare ? 'Get a model without limits' : 'Choose where the model runs'),
+      h('p', null, spare
+        ? 'A model on this computer can be used as much as you like. It takes over by itself whenever the free online requests are used up.'
+        : 'Second Look needs an AI model to talk to. All of these are free.'),
+      !spare && tabs, this.body,
       canClose && h('button.button', { type: 'button', onclick: () => this.onClose() }, 'Back to the chat')));
     this.root.hidden = false;
     this.#choose(this.#place);
@@ -232,9 +237,17 @@ export class Setup {
 
   #online() {
     const key = h('input', { type: 'password', autocomplete: 'off', placeholder: 'sk-or-…', 'aria-label': 'OpenRouter key' });
-    if (this.connection?.kind === 'openrouter') key.value = this.connection.key ?? '';
+    key.value = this.known.openrouter?.key ?? '';
+    const forget = key.value && h('button.link', {
+      type: 'button',
+      onclick: () => {
+        key.value = '';
+        forget.remove();
+        this.onForget('openrouter');
+      },
+    }, 'Forget this key');
     return [
-      h('p', null, 'OpenRouter is a service that runs open models on its partners’ computers. With a free account you get 50 requests a day. A simple question takes one, and running code or fixing a page takes more.'),
+      h('p', null, 'OpenRouter is a service that runs open models on its partners’ computers. With a free account you get 50 requests a day. A simple question takes one, and running code or fixing a page takes more. When they are used up, a model on this computer takes over, if there is one.'),
       h('p', null, h('strong', null, 'What you write is sent to them.'), ' Companies that offer free models may keep it and train on it, so leave out anything private.'),
       h('ol.steps', null,
         h('li', null, 'Make a key at ', outside('https://openrouter.ai/settings/keys', 'openrouter.ai/settings/keys'), '.'),
@@ -243,16 +256,15 @@ export class Setup {
         if (!key.value.trim()) throw new EngineError('key', 'Paste the key first.');
         return { kind: 'openrouter', url: '', key: key.value.trim() };
       }),
-    ];
+      forget,
+    ].filter(Boolean);
   }
 
   #server() {
     const address = h('input', { type: 'text', inputmode: 'url', autocapitalize: 'off', spellcheck: 'false', placeholder: 'http://localhost:1234/v1' });
     const key = h('input', { type: 'password', autocomplete: 'off', placeholder: 'Only if the server asks for one' });
-    if (this.connection?.kind === 'custom') {
-      address.value = this.connection.url ?? '';
-      key.value = this.connection.key ?? '';
-    }
+    address.value = this.known.custom?.url ?? '';
+    key.value = this.known.custom?.key ?? '';
     return [
       h('p', null, 'Works with any server that understands the OpenAI format. In LM Studio, start the server and turn on “Enable CORS”.'),
       this.#form([h('label', null, 'Address', address), h('label', null, 'Key', key)], () => {

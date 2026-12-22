@@ -286,15 +286,16 @@ export async function testPage(html, { signal, parent = document.body } = {}) {
   const reply = (type, ms) => within(ms, new Promise((resolve) => waiting.set(type, resolve)));
   /** Games often load themselves again when they are over. Then the next round is played as well. */
   const use = async () => {
-    const end = performance.now() + 4500;
+    const start = performance.now();
+    const left = (time) => time - (performance.now() - start);
     const from = events.length;
     let next = null;
     do {
-      const answer = Promise.race([reply('tried', 12000), reply('loaded', 12000)]);
-      page.send({ do: 'try', again: Boolean(next), time: Math.min(3000, end - performance.now()) });
+      const answer = Promise.race([reply('tried', 15000), reply('loaded', 15000)]);
+      page.send({ do: 'try', again: Boolean(next), time: Math.min(3000, left(4500)), most: left(9000) });
       if ((await answer)?.type !== 'tried') break;
       next = await reply('loaded', 300);
-    } while (next && performance.now() < end);
+    } while (next && left(4500) > 0);
     const rounds = events.slice(from).filter(({ type }) => type === 'tried');
     return Object.fromEntries(['buttons', 'fields', 'keys', 'seconds'].map((key) => [key, rounds.reduce((sum, round) => sum + (Number(round[key]) || 0), 0)]));
   };

@@ -99,11 +99,73 @@ test('repeated, unknown, empty and endless calls all lead to an answer', async (
   assert.equal(textOf(reply), 'Fine');
 });
 
+test('a model that only ever makes calls is stopped at some point', async () => {
+  let count = 0;
+  const always = (make) => Array(20).fill((request) => make(request.messages.length));
+  const run = async () => ({ ok: true, output: String(++count), ms: 1 });
+  for (const make of [() => [call('1', 'search')], () => [call('')], () => [call('1')], (n) => [call(`n${n}`)]]) {
+    count = 0;
+    const engine = script(...always(make));
+    const reply = await ask(engine, { run });
+    assert.equal(reply.error?.kind, 'empty');
+    assert.equal(engine.requests.length, 12, 'ten calls, one that is ignored and one after being asked for an answer');
+    assert.ok(count <= 6);
+  }
+  // Text that comes with the last call is the answer.
+  const reply = await ask(script(...always(() => [text('Sunny.'), call('', 'weather')])), { run });
+  assert.equal(reply.status, 'done');
+  // Many calls at once.
+  count = 0;
+  await ask(script(Array.from({ length: 30 }, (none, n) => call(`n${n}`)), [text('Done')]), { run });
+  assert.equal(count, 6);
+});
+
 test('an unreadable tool call falls back to answering without tools', async () => {
   const engine = script(new EngineError('failed', 'x', 'error parsing tool call: raw=…'), [text('Four')]);
   const reply = await ask(engine, { run: async () => assert.fail() });
   assert.equal(textOf(reply), 'Four');
   assert.deepEqual(engine.requests.map((request) => request.tools.length), [1, 0]);
+});
+
+test('when an online service has had enough, the spare model answers', async () => {
+  const usedUp = () => new EngineError('limit', 'Used up', '', 5);
+  const small = { ...model, name: 'small', tools: false };
+  const run = async () => ({ ok: true, output: '2', ms: 1, computed: true });
+  const long = [{ role: 'user', text: 'old '.repeat(3000) }, { role: 'assistant', parts: [text('Yes.')] }, { role: 'user', text: 'Hi' }];
+
+  // At the first request, and in the middle of an answer.
+  for (const turns of [[usedUp()], [[text('Let me see.'), call('1+1')], usedUp()]]) {
+    const local = script([text('Two.')]);
+    const reply = await ask(script(...turns), { run, history: long, think: true, spare: async () => ({ engine: local, model: small, think: false, context: 4096 }) });
+    assert.equal(reply.status, 'done');
+    assert.equal(kinds(reply), 'text', 'started again');
+    assert.equal(textOf(reply), 'Two.');
+    assert.equal(reply.model, 'small');
+    assert.deepEqual(reply.instead, { task: 'answer', model: 'small', kind: 'limit', retryAt: 5 });
+    assert.equal(reply.dropped, 2, 'cut to the size of the spare model');
+    const [{ messages, tools, think, context }] = local.requests;
+    assert.deepEqual([messages.length, tools.length, think, context], [2, 0, false, 4096]);
+    assert.match(messages[0].text, /cannot run code/);
+  }
+});
+
+test('the spare model is left alone when it cannot help', async () => {
+  const spare = async () => ({ engine: script([text('Me!')]), model, think: false, context: 4096 });
+  for (const kind of ['key', 'no-model', 'too-long', 'memory', 'failed']) {
+    assert.equal((await ask(script(new EngineError(kind, 'x')), { spare })).error.kind, kind);
+  }
+  // Text that was already written is worth more than a new start.
+  const broken = { async *chat() { yield text('The first half'); throw new EngineError('limit', 'Used up'); } };
+  const half = await ask(broken, { spare });
+  assert.deepEqual([textOf(half), half.error.kind], ['The first half', 'limit']);
+  // No spare model, or one that fails as well.
+  assert.equal((await ask(script(new EngineError('limit', 'Used up')), { spare: async () => null })).error.message, 'Used up');
+  const reply = await ask(script(new EngineError('limit', 'Used up')), { spare: async () => ({ engine: script(new EngineError('memory', 'Too big')), model, context: 4096 }) });
+  assert.deepEqual([reply.error.message, reply.instead.kind], ['Too big', 'limit']);
+  // Stopped while the spare model was looked for.
+  const controller = new AbortController();
+  const stopped = await ask(script(new EngineError('limit', 'Used up')), { signal: controller.signal, spare: async () => { controller.abort(); return spare(); } });
+  assert.equal(stopped.status, 'stopped');
 });
 
 test('empty answers are asked for once more, then explained', async () => {
@@ -220,6 +282,15 @@ test('a page in separate files gets its corrected version added below', async ()
   assert.equal(reply.check.state, 'fixed');
   assert.ok(textOf(reply).startsWith(files));
   assert.ok(textOf(reply).endsWith(`in one file:**\n\n${block(page('GOOD'))}`));
+});
+
+test('the spare model can go on with a page', async () => {
+  const local = script([text(block(page('GOOD')))]);
+  const spare = async () => ({ engine: local, model: { ...model, name: 'small' }, think: false, context: 8192 });
+  const reply = await ask(script([text(block(page('BAD')))], new EngineError('limit', 'Used up')), { test: tester({ BAD: report('oops') }), spare });
+  assert.equal(reply.check.state, 'fixed');
+  assert.deepEqual([reply.model, reply.instead.model, reply.instead.task], [model.name, 'small', 'repair']);
+  assert.equal(local.requests.length, 1);
 });
 
 test('a repair that is stopped or fails does not spoil the answer', async () => {
