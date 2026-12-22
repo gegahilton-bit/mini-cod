@@ -528,7 +528,7 @@ ${code}
     const asked = ollama.log.filter(({ path }) => path === '/api/chat').slice(-3).map(({ body }) => body.messages.at(-1).content);
     assert.equal(new Set(asked).size, 3, 'the same question would only get the same answer');
     assert.match(asked[0], /It is never declared\.[\s\S]+OLD:[\s\S]+NEW:/);
-    assert.match(asked[1], /did not change anything[\s\S]+OLD:[\s\S]+NEW:/);
+    assert.match(asked[1], /did not change anything[\s\S]+every function that has to change[\s\S]+OLD:[\s\S]+NEW:/);
     assert.match(asked[2], /the complete corrected page/);
   });
 

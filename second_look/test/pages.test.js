@@ -108,6 +108,7 @@ test('preparing a page guards its scripts and leaves everything else alone', () 
   assert.doesNotMatch(preparePage(html, { acorn }).html, /pageTester|pageControls/, 'a page that is only opened does not need the tester');
   assert.equal(prepared.source, html);
   assert.deepEqual([prepared, preparePage(page, { acorn }), preparePage(page)].map(({ unreadable }) => unreadable), [true, false, undefined]);
+  assert.equal(preparePage('<script src="x.js">let x = ;</script>', { acorn }).unreadable, false, 'what is in there is never run');
   const start = (page) => preparePage(page).html.split('<base')[0];
   assert.equal(start('<!doctype html><p>x'), '<!doctype html>');
   assert.equal(start('<p>x'), '');

@@ -5,7 +5,7 @@
 import { contradicts } from './code-check.js';
 import { fitMessages } from './context.js';
 import { EngineError } from './engines.js';
-import { fenceLoosePage, findPage, replaceFence } from './pages.js';
+import { fenceLoosePage, findPage, loadParser, replaceFence } from './pages.js';
 import { chatPatiently, sleep } from './patience.js';
 import { askForRepair, isBetter, readRepair, withLosses, wordsOf } from './repair.js';
 import { TOOL, codeFrom } from './runner.js';
@@ -14,7 +14,7 @@ import { estimateTokens, isStuck, newId } from './text.js';
 const MOST_RUNS = 6;
 const MOST_ROUNDS = 10; // Including calls that could not be used, such as one for a tool that does not exist.
 const NO_MORE = 'No more code can be run. Answer with what is known.';
-const MOST_REPAIRS = 3;
+const REPAIRS = ['lines', 'functions', 'page']; // What the model is asked for, one after the other, until the page works.
 const LEAST_ROOM = 800; // Tokens. Changed lines and a few words about them rarely need more.
 const TOOL_COST = 320; // Tokens for the description of the tool, measured with Qwen 3.5.
 const PASSED_ON = ['limit', 'rush', 'busy', 'unreachable']; // Problems that another model does not have.
@@ -311,19 +311,19 @@ async function improve(reply, html, { request, wanted = [], test, persist, signa
   const words = [];
   let tried = null;
   try {
-    for (let round = 1; best.report.problems.length && round <= MOST_REPAIRS; round++) {
+    for (let round = 1; best.report.problems.length && round <= REPAIRS.length; round++) {
       best.report.idle?.forEach((name) => accused.add(name));
       Object.assign(check, { round, progress: 0 });
       reply.activity = 'fixing';
       onChange();
-      const answered = await persist((talk) => repair(best, { ...talk, request, check, tried, last: round === MOST_REPAIRS }), 'repair');
+      const answered = await persist((talk) => repair(best, { ...talk, request, check, tried, form: REPAIRS[round - 1] }), 'repair');
       if (check.tooBig) break;
-      const repaired = readRepair(answered, best.html);
-      tried = { answer: answered, lost: repaired.lost, problems: [] };
-      if (!repaired.html) continue;
+      const { html: page, lost, broken } = readRepair(answered, best.html, await loadParser());
+      tried = { answer: answered, lost, broken, problems: [] };
+      if (!page) continue;
       reply.activity = 'testing';
       onChange();
-      const next = { html: repaired.html, report: await judge(repaired.html) };
+      const next = { html: page, report: await judge(page) };
       if (isBetter(next.report, best.report)) {
         best = next;
         tried = null;
@@ -347,16 +347,16 @@ async function improve(reply, html, { request, wanted = [], test, persist, signa
   return { html: best.html, words: words.filter(Boolean).join('\n\n') };
 }
 
-/** Asks the model for a repair and returns its answer. The last time, it writes the whole page if there is room. */
-async function repair({ html, report }, { engine, model, think, context, request, check, tried, last, signal, pause, onChange }) {
+/** Asks the model for a repair and returns its answer. It only writes the whole page if there is room for that. */
+async function repair({ html, report }, { engine, model, think, context, request, check, tried, form, signal, pause, onChange }) {
   const size = estimateTokens(html);
-  const ask = (whole) => {
-    const messages = askForRepair({ html, report, request: request.text, whole, tried });
+  const ask = (form) => {
+    const messages = askForRepair({ html, report, request: request.text, form, tried });
     const used = messages.reduce((sum, { text }) => sum + estimateTokens(text) + 8, 0);
-    return { whole, messages, room: context - used - 128 };
+    return { form, messages, room: context - used - 128 };
   };
-  let wish = ask(last);
-  if (last && wish.room < size * 1.1) wish = ask(false);
+  let wish = ask(form);
+  if (form === 'page' && wish.room < size * 1.1) wish = ask('functions');
   if (wish.room < LEAST_ROOM) {
     check.tooBig = true;
     return '';
@@ -366,7 +366,7 @@ async function repair({ html, report }, { engine, model, think, context, request
     engine, model, messages: wish.messages, tools: [], think, context, room: wish.room, signal, pause, into: scratch,
     onChange() {
       const written = scratch.parts.find((part) => part.type === 'text')?.text.length ?? 0;
-      if (wish.whole) check.progress = Math.min(0.99, written / html.length);
+      if (wish.form === 'page') check.progress = Math.min(0.99, written / html.length);
       onChange();
     },
   });

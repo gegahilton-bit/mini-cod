@@ -1,12 +1,13 @@
 // Having a page repaired by a model: what to ask, how to read the answer and whether it helped.
-// The model is asked for the lines that change, not for the whole page. Small models copy a long page
-// as it is, mistakes included, and without a graphics card that takes them several minutes.
+// The model is first asked for the lines that change, not for the whole page. Small models copy a long
+// page as it is, mistakes included, and without a graphics card that takes them several minutes.
 
 import { fenceLoosePage, findPage, replaceFence } from './pages.js';
+import { SHORTCUT, findMistake, swapLines, swapStatements } from './patch.js';
 import { findFences, listOf } from './text.js';
 
 const EXPLAIN = 'First say in one or two sentences which lines of the code cause this, and what they have to say instead.';
-const ONLY_CHANGES = `${EXPLAIN} Then write only the lines that change, not the whole page. For each place, copy the lines as they are now, and write the new ones below them, like this:
+const COPY = `copy the lines as they are now, and write the new ones below them, like this:
 
 OLD:
 \`\`\`
@@ -16,13 +17,21 @@ NEW:
 \`\`\`
 let n = 2;
 \`\`\``;
-const WHOLE_PAGE = `${EXPLAIN} Then write the complete corrected page in one \`\`\`html block, from the first line to </html>, leaving nothing out.`;
+
+/** The ways to ask for a repair. The later ones take longer, but there is less that can go wrong. */
+const FORMS = {
+  lines: `${EXPLAIN} Then write only the lines that change, not the whole page. For each place, ${COPY}`,
+  functions: `${EXPLAIN} Then write every function that has to change as a whole, from its first line to its last bracket, in a \`\`\`javascript block. It takes the place of the function with the same name. Do not write the whole page.
+
+For a change in the HTML, the CSS or outside of all functions, ${COPY}`,
+  page: `${EXPLAIN} Then write the complete corrected page in one \`\`\`html block, from the first line to </html>, leaving nothing out.`,
+};
 
 /**
- * The messages for the model. With `whole`, it is asked for the whole page.
- * `tried` is what the last attempt came to, when it did not help: { answer, problems, lost }.
+ * The messages for the model. `form` is one of the FORMS.
+ * `tried` is what the last attempt came to, when it did not help: { answer, problems, lost, broken }.
  */
-export function askForRepair({ html, report, request, whole = false, tried = null }) {
+export function askForRepair({ html, report, request, form = 'lines', tried = null }) {
   const list = report.problems.map(({ text, line, code, hint }, index) =>
     [`${index + 1}. ${text}${code ? `${line ? `, at line ${line}` : ''}: \`${code}\`` : ''}`, hint].filter(Boolean).join('. '));
   const text = [
@@ -31,7 +40,7 @@ export function askForRepair({ html, report, request, whole = false, tried = nul
     `It was opened in a browser and tried, and this went wrong:\n${list.join('\n')}`,
     report.notes?.length > 0 && `This may be a mistake as well: ${report.notes.join(' ')}`,
     tried && describeAttempt(tried),
-    whole ? WHOLE_PAGE : ONLY_CHANGES,
+    FORMS[form],
   ];
   return [
     { role: 'system', text: 'You find and fix mistakes in web pages.' },
@@ -39,23 +48,32 @@ export function askForRepair({ html, report, request, whole = false, tried = nul
   ];
 }
 
-function describeAttempt({ answer, problems, lost }) {
-  if (!lost.length && !problems.length) return 'An earlier answer to this did not change anything on the page.';
-  const quote = answer.length < 4000 && !findPage(answer) ? `:\n\n<earlier_answer>\n${answer.trim()}\n</earlier_answer>` : '.';
+/** Only the idea is told, not the code. Seeing that again, models take it for a part of the page. */
+function describeAttempt({ answer, problems, lost, broken }) {
+  const idea = wordsOf(answer).replace(/\s+/g, ' ');
+  const before = idea ? `Someone tried this before: “${idea.length > 600 ? `${idea.slice(0, 600)}…` : idea}”` : 'Someone tried to fix this before.';
   const missing = lost.map((old) => `\`\`\`\n${old.slice(0, 400)}\n\`\`\``).join('\n');
-  return [
-    `This was tried before${quote}`,
-    problems.length > 0 && `It did not help. With it, this went wrong: ${problems.map(({ text }) => text).join('; ')}. So look for another cause.`,
+  const results = [
+    broken && `The new lines did not fit in, so that the script could not be read any more (${broken}). The idea itself may be right.`,
+    problems.length > 0 && `It did not help. With the changes, this went wrong: ${problems.map(({ text }) => text).join('; ')}. So look for another cause.`,
     lost.length > 0 && `These lines could not be replaced, because they are not in the page like this, or more than once:\n\n${missing}\n\nCopy them exactly, together with a line above or below that is only there once.`,
-  ].filter(Boolean).join('\n\n');
+  ].filter(Boolean);
+  if (!results.length) results.push('It did not change anything on the page.');
+  return `${before}\n\n${results.join('\n\n')}\n\nThe page above is without those changes.`;
 }
 
-/** Returns the repaired page, or '' when the answer has none, and the lines that were to be changed but could not be found. */
-export function readRepair(answer, html) {
+/**
+ * Finds the repaired page in an answer, as { html, lost, broken }. `html` is '' when there is none that can be used.
+ * `lost` has the lines that were to be changed but could not be found, and `broken` what is wrong with a script that cannot
+ * be read any more. `acorn` is the JavaScript parser. Without it, code only counts when it comes with the lines it replaces.
+ */
+export function readRepair(answer, html, acorn = null) {
   const page = findPage(fenceLoosePage(answer))?.html ?? '';
-  const { edited, lost } = applyChanges(html, answer);
-  const versions = /<html[\s>]|<!doctype/i.test(page) ? [page, edited] : [edited, page];
-  return { html: versions.find((version) => !isSame(version, html) && isWhole(version, html)) ?? '', lost };
+  const { edited, lost } = applyChanges(html, answer, acorn);
+  const versions = (/<html[\s>]|<!doctype/i.test(page) ? [page, edited] : [edited, page])
+    .filter((version) => !isSame(version, html) && isWhole(version, html));
+  const mistakes = versions.map((version) => (acorn && !findMistake(html, acorn) ? findMistake(version, acorn) : ''));
+  return { html: versions[mistakes.indexOf('')] ?? '', lost, broken: mistakes.includes('') ? '' : mistakes[0] ?? '' };
 }
 
 /** What the model said before it wrote any code, for people to read. */
@@ -70,69 +88,38 @@ const isSame = (one, other) => one.replace(/\s+/g, ' ').trim() === other.replace
 
 /** Models like to shorten: "// the rest stays the same". Such a page would be worse than the broken one. */
 function isWhole(page, original) {
-  if (page.length < original.length * 0.5) return false;
-  const shortcut = /(\/\/|\/\*|<!--|#)\s*(\.\.\.|…|\(?\s*(the )?(rest|remaining|remainder|other|existing|previous)\b[^\n]*\b(code|same|unchanged|here|functions?|styles?|of the)\b)/i;
-  return !shortcut.test(page) || shortcut.test(original);
+  return page.length >= original.length * 0.5 && (!SHORTCUT.test(page) || SHORTCUT.test(original));
 }
 
-// ---------------------------------------------------------------- putting changed lines into the page
-
-/** Goes through all pairs of code blocks, one with the old lines and one with the new ones. */
-function applyChanges(html, answer) {
-  const fences = findFences(answer);
+/** Puts everything into the page that an answer wants to change: pairs of old and new lines, and code that shows by itself where it belongs. */
+function applyChanges(html, answer, acorn) {
+  const fences = findFences(answer).filter(({ closed }) => closed);
   const lost = [];
   let edited = html;
-  for (let index = 1; index < fences.length; index++) {
-    const [old, now] = [fences[index - 1], fences[index]];
-    const before = answer.slice(fences[index - 2]?.end ?? 0, old.start);
-    const between = answer.slice(old.end, now.start);
-    // The label for the old lines is left out quite often.
-    const isPair = /\bnew\b[^\n]*\s*$/i.test(between) || (/\bold\b[^\n]*\s*$/i.test(before) && !between.trim());
-    if (!isPair || !now.closed) continue;
+  const place = (code) => {
+    const changed = acorn && swapStatements(edited, code, acorn);
+    if (changed) edited = changed;
+    return Boolean(changed);
+  };
+  for (let index = 0; index < fences.length; index++) {
+    const [old, now] = [fences[index], fences[index + 1]];
+    if (!now || !isPair(answer, fences[index - 1]?.end ?? 0, old, now)) {
+      if (!/<html[\s>]|<!doctype/i.test(old.code)) place(old.code);
+      continue;
+    }
     index++;
     if (isSame(old.code, now.code)) continue;
-    const changed = swap(edited, old.code, now.code);
-    if (changed === null) lost.push(old.code.trim());
-    else edited = changed;
+    const changed = swapLines(edited, old.code, now.code);
+    if (changed !== null) edited = changed;
+    else if (!place(now.code)) lost.push(old.code.trim());
   }
   return { edited, lost };
 }
 
-const squash = (line) => line.trim().replace(/\s+/g, ' ');
-const indentOf = (line) => /^\s*/.exec(line)[0];
-
-/** Puts `now` in the place of `old`. Returns null when that is not in the page, or more than once. */
-function swap(html, old, now) {
-  const lines = html.split('\n');
-  const wanted = old.split('\n').filter((line) => line.trim());
-  if (!wanted.length) return null;
-  const places = placesOf(lines.map(squash), wanted.map(squash));
-  if (places.length > 1) return null;
-  if (places.length) { // Models often change the spaces at the start of the lines.
-    const [[from, to]] = places;
-    const [was, is] = [indentOf(wanted[0]), indentOf(lines[from])];
-    const fresh = now.trim() ? now.split('\n').map((line) => (line.trim() ? is + (line.startsWith(was) ? line.slice(was.length) : line.trimStart()) : '')) : [];
-    return [...lines.slice(0, from), ...fresh, ...lines.slice(to)].join('\n');
-  }
-  const part = old.trim(); // It may be only a part of a line.
-  const at = html.indexOf(part);
-  if (at < 0 || html.includes(part, at + 1)) return null;
-  return html.slice(0, at) + now.trim() + html.slice(at + part.length);
-}
-
-/** Everywhere `wanted` is found in `lines`, as [first line, line after the last one]. Empty lines do not matter. */
-function placesOf(lines, wanted) {
-  const places = [];
-  for (let from = 0; from < lines.length; from++) {
-    let to = from;
-    let found = 0;
-    while (to < lines.length && found < wanted.length && (lines[to] === wanted[found] || (found && !lines[to]))) {
-      if (lines[to]) found++;
-      to++;
-    }
-    if (found === wanted.length) places.push([from, to]);
-  }
-  return places;
+/** Whether two code blocks are old lines and what comes in their place. The label for the old ones is left out quite often. */
+function isPair(answer, start, old, now) {
+  const between = answer.slice(old.end, now.start);
+  return /\bnew\b[^\n]*\s*$/i.test(between) || (/\bold\b[^\n]*\s*$/i.test(answer.slice(start, old.start)) && !between.trim());
 }
 
 // ---------------------------------------------------------------- whether it helped

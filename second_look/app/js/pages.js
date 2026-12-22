@@ -102,6 +102,18 @@ const LOOPS = new Set(['WhileStatement', 'DoWhileStatement', 'ForStatement', 'Fo
 const REST_OF_TAG = `(?=[\\s>])(?:"[^"]*"|'[^']*'|[^'">])*>`;
 const SCRIPT = new RegExp(`<!--[\\s\\S]*?-->|(<script${REST_OF_TAG})([\\s\\S]*?)(</script\\s*>)`, 'gi');
 
+/** The scripts of a page that have code of their own, as { code, start, sourceType }. `start` is where the code begins. */
+export function scriptsIn(html) {
+  const scripts = [];
+  for (const { index, 1: open, 2: code } of html.matchAll(SCRIPT)) {
+    if (open === undefined || attribute(open, 'src')) continue;
+    const type = attribute(open, 'type').toLowerCase();
+    if (type && type !== 'module' && !/^(text|application)\/(x-)?(java|ecma)script$/.test(type)) continue;
+    scripts.push({ code, start: index + open.length, sourceType: type === 'module' ? 'module' : 'script' });
+  }
+  return scripts;
+}
+
 /**
  * Adds the reporting code and a guard in every loop. `acorn` is the JavaScript parser.
  * Without it, or when a script does not parse, that script is left as it is.
@@ -109,18 +121,19 @@ const SCRIPT = new RegExp(`<!--[\\s\\S]*?-->|(<script${REST_OF_TAG})([\\s\\S]*?)
 export function preparePage(html, { testing = false, limit = 2500, acorn = null, base = '' } = {}) {
   let unreadable = acorn ? false : undefined;
   const declared = new Map();
-  const guarded = html.replace(SCRIPT, (whole, open, code, close, offset) => {
-    if (!acorn || open === undefined || attribute(open, 'src')) return whole;
-    const type = attribute(open, 'type').toLowerCase();
-    if (type && type !== 'module' && !/^(text|application)\/(x-)?(java|ecma)script$/.test(type)) return whole;
+  let guarded = '';
+  let done = 0;
+  for (const { code, start: from, sourceType } of acorn ? scriptsIn(html) : []) {
+    let safe = code;
     try {
-      const firstLine = countLines(html, offset + open.length);
-      return open + guardLoops(acorn, code, type === 'module' ? 'module' : 'script', firstLine, declared) + close;
+      safe = guardLoops(acorn, code, sourceType, countLines(html, from), declared);
     } catch {
       unreadable = true;
-      return whole;
     }
-  });
+    guarded += html.slice(done, from) + safe;
+    done = from + code.length;
+  }
+  guarded += html.slice(done);
   const setUp = `(${pageHook})(${JSON.stringify({ limit })})`;
   const hook = `<base href="${base}"><script>${testing ? `(${pageTester})((${pageControls})(${setUp}))` : setUp}</script>`;
   const at = findStart(guarded);

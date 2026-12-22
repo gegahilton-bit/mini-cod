@@ -18,7 +18,7 @@ goes wrong is sent back to the model to be fixed.
 |---|---------|-------|
 | 1 | Runs open models on your computer with [Ollama](https://ollama.com), LM Studio or llama.cpp, or online with the free models of [OpenRouter](https://openrouter.ai) | `engines.js` |
 | 2 | Works out sums, counts and dates with JavaScript in a sandbox, and shows the code | `runner.js` |
-| 3 | Opens every web page the model writes, uses its buttons and keys, plays it for up to ten minutes in fast motion, and has errors, endless loops, blank screens and dead buttons repaired | `pages.js`, `page-tester.js`, `page-controls.js`, `repair.js` |
+| 3 | Opens every web page the model writes, uses its buttons and keys, plays it for up to ten minutes in fast motion, and has errors, endless loops, blank screens and dead buttons repaired | `pages.js`, `page-tester.js`, `page-controls.js`, `repair.js`, `patch.js` |
 | 4 | Never leaves you stuck at a limit: a model on your computer can be used as much as you like, and it takes over when the free online requests are used up | `patience.js`, `assistant.js` |
 | 5 | Says under each answer what was checked. Yellow always means "checked" | `check.js` |
 | 6 | Shows finished pages next to the chat, with their code, and saves them as a file | `page-panel.js` |
@@ -96,8 +96,9 @@ question ──► model ──► writes code? ──► sandbox runs it ──
 * **A repair** is a few changed lines, not the whole page again. Small models tend
   to copy a long page as it is, mistakes included. The model first says what causes
   the problem and then writes the old and the new lines, and the app puts them in.
-  After an attempt that did not help, it is told so, and the third time it writes
-  the whole page.
+  After an attempt that did not help, it is told so and writes whole functions. The
+  third time, it writes the whole page. A change that would keep a script from
+  running at all is not put in.
 * **It counts only if it helps.** The new version is tested like the first one, and
   the better of the two is kept. Hiding a dead button does not count as a repair.
 

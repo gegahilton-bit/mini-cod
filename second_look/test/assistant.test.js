@@ -298,7 +298,7 @@ test('the best version is kept when a page cannot be fixed', async () => {
   assert.deepEqual(reply.check.problems.map((problem) => problem.text), ['TypeError: a']);
   assert.deepEqual(reply.check.fixed, []);
   assert.deepEqual([reply.check.round, reply.check.progress], [undefined, undefined]);
-  assert.match(engine.requests[2].messages[1].text, /tried before.*\n\nIt did not help.*TypeError: a; TypeError: b/);
+  assert.match(engine.requests[2].messages[1].text, /tried to fix this before.*\n\nIt did not help.*TypeError: a; TypeError: b/);
 });
 
 const change = (old, now) => `The cause is this line.\n\nOLD:\n\`\`\`js\n${old}\n\`\`\`\nNEW:\n\`\`\`js\n${now}\n\`\`\``;
@@ -310,7 +310,18 @@ test('changed lines are put into the page', async () => {
   assert.equal(textOf(reply), `Before\n${block(page('one\n  GOOD\nthree'))}\nAfter`);
 });
 
-test('no two attempts at a repair are the same, and the last one is for the whole page', async () => {
+test('a function is put in its place, and one that breaks the script is not tried out', async () => {
+  const before = page('<script>\nfunction start() {\n  BAD();\n}\nstart();\n</script>');
+  const engine = script([text(block(before))], [text(change('  BAD();\n}', '  GOOD();\n}\n}'))], [text('It is the call.\n\n```javascript\nfunction start() {\n  GOOD();\n}\n```')]);
+  const seen = [];
+  const reply = await ask(engine, { test: async (html) => { seen.push(html); return tester({ BAD: report('TypeError: a') })(html); } });
+  assert.equal(reply.check.state, 'fixed');
+  assert.equal(textOf(reply), block(before.replace('BAD', 'GOOD')));
+  assert.equal(seen.length, 2);
+  assert.match(engine.requests[2].messages[1].text, /“The cause is this line\.”\n\nThe new lines did not fit in, .+ \(Unexpected token at `}`\)\./);
+});
+
+test('every attempt at a repair is a different one, and the last one is for the whole page', async () => {
   const copy = text(block(page('BAD\nother')));
   const engine = script([copy], [copy], [text(change('BED', 'GOOD'))], [text(change('other', 'BAD too'))]);
   const states = [];
@@ -319,8 +330,8 @@ test('no two attempts at a repair are the same, and the last one is for the whol
   assert.equal(reply.check.state, 'failed');
   const [, first, second, third] = engine.requests.map(({ messages }) => messages[1].text);
   assert.match(first, /write only the lines that change/);
-  assert.doesNotMatch(first, /earlier|before/);
-  assert.match(second, /An earlier answer to this did not change anything/);
+  assert.doesNotMatch(first, /before/);
+  assert.match(second, /It did not change anything[\s\S]+write every function that has to change as a whole/);
   assert.match(third, /could not be replaced.*\n\n```\nBED\n```/);
   assert.match(third, /write the complete corrected page/);
   assert.equal(states.length, 2, 'a copy is not tested again');
@@ -383,7 +394,7 @@ test('a big page is repaired without writing all of it, and one that is too big 
   const engine = script([text(block(page(`BAD\n${words(1200)}`)))], [text('Hm.')], [text('Hm.')], [text(change('BAD', 'GOOD'))]);
   const reply = await ask(engine, { test: tester({ BAD: report('TypeError: a') }) });
   assert.equal(reply.check.state, 'fixed');
-  assert.match(engine.requests[3].messages[1].text, /write only the lines that change/, 'there is no room for the whole page');
+  assert.match(engine.requests[3].messages[1].text, /Do not write the whole page/, 'there is no room for it');
 
   const most = script([text(block(page(`BAD\n${words(4000)}`)))]);
   const left = await ask(most, { test: tester({ BAD: report('TypeError: a') }) });

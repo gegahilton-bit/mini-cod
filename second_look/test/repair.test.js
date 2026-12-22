@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import * as acorn from '../app/vendor/acorn.js';
 import { askForRepair, isBetter, readRepair, wordsOf } from '../app/js/repair.js';
 
 const html = `<!DOCTYPE html>
@@ -25,7 +26,8 @@ const html = `<!DOCTYPE html>
 </html>`;
 const fence = (code, lang = '') => `\`\`\`${lang}\n${code}\n\`\`\``;
 const pair = (old, now) => `OLD:\n${fence(old)}\nNEW:\n${fence(now)}`;
-const read = (answer) => readRepair(answer, html);
+const read = (answer) => readRepair(answer, html, acorn);
+const NOTHING = { html: '', lost: [], broken: '' };
 
 test('changed lines are found whatever the spaces around them', () => {
   const { html: page, lost } = read(`The size is missing.\n\n${pair('let score = 0;\nfunction draw() {', 'let score = 0;\nconst size = 9;\n\nfunction draw() {\n  clear();')}`);
@@ -40,9 +42,31 @@ test('the way models label the lines does not matter', () => {
     `OLD:\n${old}\nNEW:\n${now}`, `**OLD:**\n${old}\n\n**NEW:**\n${now}`, `### Old\n${old}\n### New code\n${now}\nDone.`,
     `Here are the lines to change:\n\n${old}\nNEW:\n${now}`, `OLD:\n${old}\n${now}`,
   ]) assert.equal(read(answer).html, wanted, answer);
-  for (const answer of [`${old}\n${now}`, `OLD:\n${old}`, `OLD:\n${old}\nNEW:\n${now.slice(0, -4)}`, 'Nothing to do.', '']) {
-    assert.deepEqual(read(answer), { html: '', lost: [] }, answer);
+  for (const answer of [`OLD:\n${old}`, `OLD:\n${old}\nNEW:\n${now.slice(0, -4)}`, 'Nothing to do.', '']) {
+    assert.deepEqual(read(answer), NOTHING, answer);
   }
+});
+
+test('text between backticks keeps its spaces', () => {
+  const page = html.replace('let score = 0;', 'const map = `\n#.#`;');
+  assert.equal(readRepair(pair('const map = `', 'let a;\nconst map = `\n  ##'), page, acorn).html, page.replace('const map = `', 'let a;\n    const map = `\n  ##'));
+});
+
+test('whole functions need no old lines', () => {
+  const now = 'function hit() {\n    check(0, 9);\n}';
+  const wanted = `${html.slice(0, html.indexOf('    function hit'))}    function hit() {\n        check(0, 9);\n    }\n</script>\n</body>\n</html>`;
+  assert.equal(read(`Here is the corrected function:\n\n${fence(now, 'javascript')}`).html, wanted);
+  assert.equal(read(pair('function hit() {\n    // The loop\n}', now)).html, wanted, 'the old lines are not like this in the page');
+  assert.equal(read(`${pair('let score = 0;', 'let score = 1;')}\n\nAnd:\n${fence(now)}`).html, wanted.replace('score = 0', 'score = 1'));
+  assert.deepEqual(readRepair(fence(now), html), NOTHING, 'without the parser there is no telling where it belongs');
+});
+
+test('a change that breaks the script is refused, and the reason is told', () => {
+  const { html: page, broken } = read(pair('        for (let i = 0; i < 3; i++) {\n            check(i, size);', '            check(i, size);'));
+  assert.equal(page, '');
+  assert.match(broken, /^Unexpected token at `.+`$/);
+  const worse = html.replace('let score = 0;', 'let score = ;');
+  assert.equal(readRepair(pair('let score = ;', 'let score = 0;\nlet n = ;'), worse, acorn).broken, '', 'it could not be read before either');
 });
 
 test('several changes, parts of a line and lines that go', () => {
@@ -56,11 +80,11 @@ test('several changes, parts of a line and lines that go', () => {
 
 test('lines that are not there, or more than once, are left alone and reported', () => {
   const loop = 'for (let i = 0; i < 3; i++) {';
-  assert.deepEqual(read(pair(loop, `let size = 9;\n${loop}`)), { html: '', lost: [loop] });
-  assert.deepEqual(read(pair('size', '9')), { html: '', lost: ['size'] });
-  const { html: page, lost } = read(`${pair('let points = 0;', 'let points = 1;')}\n${pair('let score = 0;', 'let score = 1;')}`);
-  assert.deepEqual([page, lost], [html.replace('score = 0', 'score = 1'), ['let points = 0;']]);
-  assert.deepEqual(read(pair('\n', 'let a;')).lost, ['']);
+  assert.deepEqual(read(pair(loop, `let size = 9;\n${loop}`)), { ...NOTHING, lost: [loop] });
+  assert.deepEqual(read(pair('size', '9')), { ...NOTHING, lost: ['size'] });
+  const { html: page, lost } = read(`${pair('points++;', 'points += 2;')}\n${pair('let score = 0;', 'let score = 1;')}`);
+  assert.deepEqual([page, lost], [html.replace('score = 0', 'score = 1'), ['points++;']]);
+  assert.deepEqual(read(pair('\n', '')).lost, []);
 });
 
 test('a whole page is taken as well, but not a copy, a piece or a shortened one', () => {
@@ -84,16 +108,23 @@ test('the model hears what went wrong and what was tried', () => {
   assert.ok(first.startsWith(fence(html, 'html')));
   assert.match(first, /“A game”[\s\S]+\n1\. ReferenceError: size is not defined, at line 10: `box\(i, size\);`\. H\.\n2\. Nothing happens\n\nThis may be a mistake as well: A note\.\n\nFirst say/);
   assert.match(first, /OLD:\n```\nlet n = 1;\n```\nNEW:\n```\nlet n = 2;\n```$/);
-  assert.match(ask({ whole: true }), /the complete corrected page/);
+  assert.match(ask({ form: 'functions' }), /every function that has to change as a whole[\s\S]+outside of all functions, copy the lines[\s\S]+NEW:/);
+  assert.match(ask({ form: 'page' }), /the complete corrected page/);
+  assert.doesNotMatch(first, /before/);
 
-  const problems = [{ text: 'TypeError: a' }];
-  assert.match(ask({ tried: { answer: 'My idea', problems: [], lost: [] } }), /An earlier answer to this did not change anything/);
-  const helpless = ask({ tried: { answer: 'My idea', problems, lost: [] } });
-  assert.match(helpless, /<earlier_answer>\nMy idea\n<\/earlier_answer>\n\nIt did not help\. With it, this went wrong: TypeError: a\./);
-  assert.doesNotMatch(helpless, /could not be replaced/);
-  const mistaken = ask({ tried: { answer: fence(html, 'html'), problems, lost: ['let points;'] } });
-  assert.doesNotMatch(mistaken, /earlier_answer/, 'a whole page would only take up room');
-  assert.match(mistaken, /could not be replaced[^\n]+\n\n```\nlet points;\n```/);
+  const answer = `My idea.\n\nIt is new.\n\n${pair('let a;', 'let b;')}`;
+  const after = (result) => {
+    const [, told] = /(Someone tried[\s\S]+?)\n\nFirst say/.exec(ask({ tried: { answer, problems: [], lost: [], broken: '', ...result } }));
+    assert.doesNotMatch(told, /let b/, 'the model would take the code for a part of the page');
+    assert.match(told, /\n\nThe page above is without those changes\.$/);
+    return told;
+  };
+  assert.match(after({}), /^Someone tried this before: “My idea\. It is new\.”\n\nIt did not change anything on the page\./);
+  assert.match(after({ problems: [{ text: 'TypeError: a' }, { text: 'TypeError: b' }] }), /”\n\nIt did not help\. With the changes, this went wrong: TypeError: a; TypeError: b\. So look for another cause\.\n\nThe page/);
+  assert.match(after({ broken: 'Unexpected token at `});`' }), /”\n\nThe new lines did not fit in, [^\n]+ \(Unexpected token at `}\);`\)\. The idea itself may be right\.\n\nThe page/);
+  assert.match(after({ lost: ['let points;', 'n++;'] }), /could not be replaced[^\n]+\n\n```\nlet points;\n```\n```\nn\+\+;\n```\n\nCopy them exactly/);
+  assert.match(after({ answer: fence(html, 'html') }), /^Someone tried to fix this before\.\n\nIt did/);
+  assert.match(after({ answer: 'long '.repeat(500) }), /^Someone tried this before: “(long ){120}…”/);
 });
 
 test('what the model said is told apart from its code', () => {
