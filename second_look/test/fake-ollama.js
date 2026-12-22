@@ -116,7 +116,7 @@ export async function startFakeOllama({ port = 0, delay = 3, models = ['fake:4b'
     model: name,
     size: 3.4e9,
     details: { family: 'fake', context_length: 32768 },
-    capabilities: name.startsWith('plain') ? ['completion'] : ['completion', 'tools', 'thinking', 'vision'],
+    capabilities: name.startsWith('search') ? ['embedding'] : name.startsWith('plain') ? ['completion'] : ['completion', 'tools', 'thinking', 'vision'],
   });
   const server = http.createServer(async (request, response) => {
     let body = '';
@@ -138,7 +138,7 @@ export async function startFakeOllama({ port = 0, delay = 3, models = ['fake:4b'
         await pause(delay * 20);
       }
       if (response.destroyed) return undefined;
-      known.add(sent.model);
+      known.add(`${sent.model.toLowerCase()}${sent.model.includes(':') ? '' : ':latest'}`); // As the real one lists it.
       return response.end(`${JSON.stringify({ status: 'success' })}\n`);
     }
     if (request.url !== '/api/chat') return response.writeHead(404).end('{"error":"not found"}');

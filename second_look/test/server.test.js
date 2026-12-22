@@ -3,12 +3,11 @@ import { spawn } from 'node:child_process';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import { after, before, test } from 'node:test';
+import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'server.js');
 let port;
-let child;
 
 const start = (wanted = port) => {
   const run = spawn(process.execPath, [script], { env: { ...process.env, PORT: String(wanted), HOST: '' } });
@@ -28,16 +27,14 @@ const get = (url, { host = `localhost:${port}`, method = 'GET' } = {}) => new Pr
   request.end();
 });
 
-before(async () => {
-  port = await new Promise((resolve) => {
-    const probe = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port: free } = probe.address();
-      probe.close(() => resolve(free));
-    });
+port = await new Promise((resolve) => {
+  const probe = net.createServer().listen(0, '127.0.0.1', () => {
+    const { port: free } = probe.address();
+    probe.close(() => resolve(free));
   });
-  child = start();
-  await new Promise((resolve) => child.stdout.once('data', resolve));
 });
+const child = start();
+await new Promise((resolve) => { child.stdout.once('data', resolve); });
 after(() => child.kill());
 
 test('serves the app with the right types', async () => {

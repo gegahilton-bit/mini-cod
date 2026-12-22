@@ -3,7 +3,7 @@
 // service has reached a limit, a model on this computer carries on.
 
 import { contradicts } from './code-check.js';
-import { fitMessages } from './context.js';
+import { costOf, fitMessages, shorten } from './context.js';
 import { EngineError } from './engines.js';
 import { fenceLoosePage, findPage, loadParser, replaceFence } from './pages.js';
 import { chatPatiently, sleep } from './patience.js';
@@ -15,7 +15,7 @@ const MOST_RUNS = 6;
 const MOST_ROUNDS = 10; // Including calls that could not be used, such as one for a tool that does not exist.
 const NO_MORE = 'No more code can be run. Answer with what is known.';
 const REPAIRS = ['lines', 'functions', 'page']; // What the model is asked for, one after the other, until the page works.
-const LEAST_ROOM = 800; // Tokens. Changed lines and a few words about them rarely need more.
+const LEAST_ROOM = 800; // Tokens to write with. Short answers and changed lines of a page rarely need more.
 const TOOL_COST = 320; // Tokens for the description of the tool, measured with Qwen 3.5.
 const PASSED_ON = ['limit', 'rush', 'busy', 'unreachable']; // Problems that another model does not have.
 
@@ -131,7 +131,7 @@ export async function answer({ engine, model, think, history, instructions, cont
 
 // ---------------------------------------------------------------- writing
 
-async function write(reply, { messages, tools, run, onChange, ...talk }) {
+async function write(reply, { messages, room, tools, run, onChange, ...talk }) {
   const results = new Map();
   let rounds = 0;
   let think = talk.think;
@@ -142,8 +142,8 @@ async function write(reply, { messages, tools, run, onChange, ...talk }) {
     onChange();
     const before = reply.parts.length;
     try {
-      const offered = results.size < MOST_RUNS && rounds < MOST_ROUNDS ? tools : [];
-      turn = await listen({ ...talk, think, messages, tools: offered, onChange, into: reply });
+      const offered = results.size < MOST_RUNS && rounds < MOST_ROUNDS && (!rounds || room > LEAST_ROOM) ? tools : [];
+      turn = await listen({ ...talk, think, messages, room: Math.max(512, room), tools: offered, onChange, into: reply });
     } catch (error) {
       // Small models sometimes write a tool call that cannot be read. They can still just answer.
       if (!tools.length || !(error instanceof EngineError) || !/tool.?call/i.test(error.detail)) throw error;
@@ -154,10 +154,15 @@ async function write(reply, { messages, tools, run, onChange, ...talk }) {
 
     if (turn.calls.length && rounds < MOST_ROUNDS) {
       rounds++;
-      messages = [...messages, { role: 'assistant', text: turn.text, thinking: turn.thinking, calls: turn.calls }];
+      messages = [...messages];
+      const add = (message) => {
+        messages.push(message);
+        room -= costOf(message);
+      };
+      add({ role: 'assistant', text: turn.text, thinking: turn.thinking, calls: turn.calls });
       for (const call of turn.calls) {
         const text = await runCall(call, { results, reply, run, signal: talk.signal, onChange });
-        messages.push({ role: 'tool', name: call.name, callId: call.id, text });
+        add({ role: 'tool', name: call.name, callId: call.id, text: shorten(text, Math.max(room - LEAST_ROOM, room / 2)) });
       }
       continue;
     }
@@ -352,7 +357,7 @@ async function repair({ html, report }, { engine, model, think, context, request
   const size = estimateTokens(html);
   const ask = (form) => {
     const messages = askForRepair({ html, report, request: request.text, form, tried });
-    const used = messages.reduce((sum, { text }) => sum + estimateTokens(text) + 8, 0);
+    const used = messages.reduce((sum, message) => sum + costOf(message), 0);
     return { form, messages, room: context - used - 128 };
   };
   let wish = ask(form);

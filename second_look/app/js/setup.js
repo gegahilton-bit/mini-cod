@@ -124,7 +124,7 @@ export class Setup {
     if (this.#pull) {
       parts.push(this.#progress());
     } else if (this.#installed === null) {
-      parts.push(h('p.state', { role: 'status' }, 'Looking for Ollama on this computer…'));
+      parts.push(h('p.state', { role: 'status' }, `Looking for Ollama ${this.address ? `at ${this.address}` : 'on this computer'}…`));
     } else if (this.#installed === false) {
       parts.push(
         h('p', null, 'Ollama is a free program that runs models on your computer. What you write never leaves it.'),
@@ -142,7 +142,7 @@ export class Setup {
           h('div', null, h('strong', null, model.name), h('small', null, model.remote ? 'Runs on Ollama’s computers, not on yours' : formatSize(model.size))),
           h('button.button', { type: 'button', 'aria-label': `Use ${model.name}`, onclick: () => this.#use(model.id) }, 'Use')))));
       }
-      const best = suggestModel(this.computer);
+      const best = isLocal(this.address) && suggestModel(this.computer); // Nothing is known about other computers.
       const have = new Set(this.#installed.map((model) => model.id));
       const others = SUGGESTED.filter(({ id }) => !have.has(id));
       parts.push(
@@ -226,7 +226,9 @@ export class Setup {
       const connection = { kind: 'ollama', url: address };
       const engine = createEngine(connection);
       const models = await engine.models(AbortSignal.timeout(15000));
-      if (this.isOpen || downloaded) this.onDone(connection, id, engine, models);
+      const model = models.find((known) => known.id.toLowerCase() === id.toLowerCase()); // Ollama may list it with other capitals.
+      if (!model) throw new EngineError('no-model', `Ollama has no model called “${id.replace(/:latest$/, '')}” that can chat. Choose another one.`);
+      if (this.isOpen || downloaded) this.onDone(connection, model.id, engine, models);
     } catch (error) {
       this.#problem = error instanceof EngineError ? error : { message: 'Ollama stopped answering.' };
       this.#drawLocal();
@@ -306,4 +308,5 @@ export class Setup {
   }
 }
 
+const isLocal = (url) => !url || /^https?:\/\/(localhost|127\.|\[::1\])/i.test(url);
 const outside = (url, text) => h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text);

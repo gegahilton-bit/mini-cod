@@ -248,7 +248,7 @@ export class ReplyView {
     if (instead) {
       const did = instead.task === 'repair' ? ['is fixing the page', 'went on with the page'] : ['is answering', 'answered'];
       const back = instead.retryAt > Date.now() ? ` They come back ${formatMoment(instead.retryAt)}.` : '';
-      add(h('p.note', null, `${INSTEAD[instead.kind]}, so ${instead.model} on this computer ${did[running ? 0 : 1]}.${instead.kind === 'limit' ? back : ''}`));
+      add(h('p.note', null, `${INSTEAD[instead.kind]}, so ${instead.model} on your computer ${did[running ? 0 : 1]}.${instead.kind === 'limit' ? back : ''}`));
     }
     if (running) return;
     if (note === 'cut') {

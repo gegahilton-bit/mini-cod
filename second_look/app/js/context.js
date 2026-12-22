@@ -13,10 +13,10 @@ const PICTURE = 1500;
 export function fitMessages({ system, history, context, extra = 0 }) {
   const reserve = Math.min(8192, Math.round(context * 0.4));
   const budget = context - reserve;
-  const fixed = cost({ text: system }) + extra;
+  const fixed = costOf({ text: system }) + extra;
   const last = history.at(-1);
-  if (fixed + cost(last) > budget) {
-    const over = Math.min(99, Math.ceil((1 - Math.max(0, budget - fixed) / cost(last)) * 100));
+  if (fixed + costOf(last) > budget) {
+    const over = Math.min(99, Math.ceil((1 - Math.max(0, budget - fixed) / costOf(last)) * 100));
     throw new EngineError('too-long', `This message is too long for the model. Shorten it by about ${over}%, or raise the memory size in Settings.`);
   }
   let fit = takeNewest(history, budget - fixed);
@@ -36,18 +36,26 @@ function takeNewest(history, budget) {
   let start = history.length;
   let used = 0;
   while (start > 0) {
-    const next = cost(history[start - 1]);
+    const next = costOf(history[start - 1]);
     if (used + next > budget) break;
     used += next;
     start--;
   }
   // A chat has to begin with something the user said.
-  while (start < history.length - 1 && history[start].role !== 'user') used -= cost(history[start++]);
+  while (start < history.length - 1 && history[start].role !== 'user') used -= costOf(history[start++]);
   return { messages: history.slice(start), dropped: start, used };
 }
 
-function cost({ text, images }) {
-  return estimateTokens(text ?? '') + 8 + (images?.length ?? 0) * PICTURE;
+/** About how many tokens a message takes. */
+export function costOf({ text = '', thinking = '', calls = [], images = [] }) {
+  return estimateTokens(text + thinking) + calls.reduce((sum, { args }) => sum + estimateTokens(JSON.stringify(args ?? '')), 0) + images.length * PICTURE + 8;
+}
+
+/** The start of a text, so that it takes no more than about `most` tokens. */
+export function shorten(text, most) {
+  let end = text.length;
+  while (end && estimateTokens(text.slice(0, end)) > most) end = Math.floor(end * 0.9);
+  return end < text.length ? `${text.slice(0, end)}… (cut short, because there is no room for more)` : text;
 }
 
 function withoutOldPages(history) {

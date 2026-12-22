@@ -177,7 +177,8 @@ class Ollama {
       });
     } catch (error) {
       if (signal?.aborted) throw error;
-      throw new EngineError('unreachable', 'Ollama is not answering. Check that it is running on this computer.', String(error?.message ?? error));
+      const place = this.url === OLLAMA_URL ? '. Check that it is running on this computer.' : ` at ${this.url}. Check that it is running there.`;
+      throw new EngineError('unreachable', `Ollama is not answering${place}`, String(error?.message ?? error));
     }
     if (!response.ok) throw this.#explain(response.status, await readProblem(response), { id: body?.model });
     return response;

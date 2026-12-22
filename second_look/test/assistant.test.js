@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as acorn from '../app/vendor/acorn.js';
 import { answer, newReply, systemPrompt, textOf } from '../app/js/assistant.js';
 import { contradicts, provesSomething } from '../app/js/code-check.js';
-import { fitMessages } from '../app/js/context.js';
+import { costOf, fitMessages } from '../app/js/context.js';
 import { EngineError } from '../app/js/engines.js';
 import { codeFrom, prepareCode } from '../app/js/runner.js';
 
@@ -132,6 +132,28 @@ test('a model that only ever makes calls is stopped at some point', async () => 
   count = 0;
   await ask(script(Array.from({ length: 30 }, (none, n) => call(`n${n}`)), [text('Done')]), { run });
   assert.equal(count, 6);
+});
+
+test('what code prints leaves room for the answer', async () => {
+  const digits = Array.from({ length: 1500 }, (none, n) => n).join(', '); // Two of these are more than the model takes in.
+  const used = ({ messages }) => messages.reduce((sum, message) => sum + costOf(message), 0);
+  for (const said of [[], [thinking(Array.from({ length: 100 }, (none, n) => `After ${n} comes ${n + 1}.`).join(' '))]]) {
+    const engine = script(...Array(9).fill((request) => (request.tools.length ? [...said, call(`n${request.messages.length}`)] : [text('Done')])));
+    const reply = await ask(engine, { context: 8192, run: async () => ({ ok: true, output: digits, ms: 1 }) });
+    assert.equal(textOf(reply), 'Done');
+    assert.ok(engine.requests.length > 1 && engine.requests.length < 6, 'no more code is run once there is no room for what it prints');
+    for (const request of engine.requests) assert.ok(used(request) + request.limit <= 8192, `${used(request)} + ${request.limit}`);
+    assert.ok(engine.requests.at(-1).limit >= 512);
+    const [first] = engine.requests[1].messages.filter(({ role }) => role === 'tool');
+    assert.match(first.text, /^0, 1, 2, .*… \(cut short, because there is no room for more\)$/);
+    assert.equal(reply.parts.find((part) => part.type === 'code').output, digits, 'the user sees all of it');
+  }
+  // Where there was little room to begin with, short results still get through.
+  const engine = script([call('6*7')], [text('It is 42.')]);
+  await ask(engine, { context: 2048, question: 'word '.repeat(640), run: async () => ({ ok: true, output: '42', ms: 1 }) });
+  assert.ok(engine.requests[0].limit < 800);
+  assert.equal(engine.requests[0].tools.length, 1);
+  assert.equal(engine.requests[1].messages.at(-1).text, '42');
 });
 
 test('an unreadable tool call falls back to answering without tools', async () => {

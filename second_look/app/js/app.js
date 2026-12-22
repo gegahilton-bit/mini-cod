@@ -222,14 +222,14 @@ function showPlace() {
 
 function describePlace() {
   if (engine.kind === 'custom') return [`Runs on the server at ${new URL(engine.url).host}.`];
-  if (engine.kind === 'ollama' && !model.remote) return ['Runs on this computer, without limits.'];
+  if (engine.kind === 'ollama' && !model.remote) return ['Runs on your computer, without limits.'];
   let limits = 'The free requests per day are limited.';
   if (engine.kind === 'ollama') limits = 'This model runs on Ollama’s computers, which have limits.';
   else if (quota) limits = quota.left ? `${quota.left} of ${count(quota.limit, 'free request')} left today.` : 'Today’s free requests are used up.';
   const next = engine.kind === 'ollama' ? pick(models.filter(({ remote }) => !remote), 'ollama')?.id ?? '' : reserve;
   if (next === undefined) return [limits];
   if (!next) return [limits, ' ', h('button.link', { type: 'button', onclick: () => openSetup({ spare: true }) }, 'Get a model without limits')];
-  return [`${limits} ${quota?.left === 0 ? `${next} on this computer answers until they come back.` : `Then ${next} on this computer takes over.`}`];
+  return [`${limits} ${quota?.left === 0 ? `${next} on your computer answers until they come back.` : `Then ${next} on your computer takes over.`}`];
 }
 
 function disconnected(error, first) {
@@ -266,7 +266,7 @@ function showBanner(error) {
     connect();
   };
   const buttons = [['Try again', () => connect()], ['Change the connection', () => openSetup()]];
-  if (connection?.kind === 'openrouter' && connections.ollama && spare) buttons.splice(1, 0, [`Use ${spare} on this computer`, useSpare]);
+  if (connection?.kind === 'openrouter' && connections.ollama && spare) buttons.splice(1, 0, [`Use ${spare} on your computer`, useSpare]);
   banner.replaceChildren(h('p', null, error.message), ...buttons.map(([text, onclick]) => h('button.button', { type: 'button', onclick }, text)));
 }
 
@@ -423,13 +423,15 @@ async function clearChats() {
 
 // ---------------------------------------------------------------- asking and answering
 
-/** Returns false when the message cannot be sent, so that it stays in the box. */
 /** Has a page fixed. `html` is the page as it is now. */
 function fixPage(html, problems) {
   send({ text: askForFix(problems), files: [], images: [], fix: { html, problems } });
 }
 
-/** `fix` is there when a page is to be fixed: { html, problems }. */
+/**
+ * `fix` is there when a page is to be fixed: { html, problems }.
+ * Returns false when the message cannot be sent, so that it stays in the box.
+ */
 function send({ text, files, images, fix }) {
   if (!canAnswer()) return false;
   closeUndo(); // It would take this message away as well.

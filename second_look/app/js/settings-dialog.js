@@ -3,7 +3,7 @@
 import { h, iconButton } from './dom.js';
 import { count } from './text.js';
 
-const PLACE = { ollama: 'On this computer, with Ollama', openrouter: 'Online, with OpenRouter', custom: 'On another server' };
+const PLACE = { ollama: 'On your computer, with Ollama', openrouter: 'Online, with OpenRouter', custom: 'On another server' };
 const SIZES = [4096, 8192, 16384, 32768, 65536, 131072];
 
 export class SettingsDialog {
