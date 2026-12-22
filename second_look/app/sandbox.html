@@ -46,12 +46,13 @@
   for (const name of ['log', 'info', 'warn', 'error', 'debug', 'table', 'dir']) console[name] = print;
   self.print = print;
 
-  onmessage = async ({ data }) => {
+  onmessage = async ({ data: { code, before } }) => {
     const start = performance.now();
     const done = (ok) => postMessage({ ok, output: lines.join('\n'), ms: performance.now() - start });
     try {
+      if (before) new Function(before)();
       const AsyncFunction = (async () => {}).constructor;
-      const value = await new AsyncFunction(data)();
+      const value = await new AsyncFunction(code)();
       const last = value === undefined ? '' : show(value);
       if (last && last !== lines.at(-1)) print(value);
       done(true);
@@ -71,7 +72,7 @@
   };
   addEventListener('message', (event) => {
     if (event.source !== parent) return;
-    const { id, code, limit } = event.data;
+    const { id, code, before, limit } = event.data;
     if (code === undefined) return stop(id);
     const finish = (result) => {
       if (!workers.has(id)) return;
@@ -83,7 +84,7 @@
     worker.onmessage = (message) => finish(message.data);
     worker.onerror = (error) => finish({ ok: false, output: error.message || 'The code could not be run.', ms: 0 });
     setTimeout(finish, limit, { ok: false, output: `Stopped: the code was still running after ${limit / 1000} seconds.`, ms: limit });
-    worker.postMessage(code);
+    worker.postMessage({ code, before });
   });
   parent.postMessage({ from: 'runner', ready: true }, '*');
 </script>

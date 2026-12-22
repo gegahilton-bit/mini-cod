@@ -8,7 +8,7 @@ export function pageTester(tools) {
   // Looked up before the page can use these names for things of its own.
   const {
     addEventListener, Array, Boolean, CanvasRenderingContext2D, console, Date: RealDate, Element, Error, Event, getComputedStyle,
-    HTMLCanvasElement, InputEvent, KeyboardEvent, Map, Math, MessageChannel, MouseEvent, Number, Object, parseFloat, performance,
+    HTMLCanvasElement, InputEvent, KeyboardEvent, Map, Math, MessageChannel, MouseEvent, MutationObserver, Number, Object, parseFloat, performance,
     PointerEvent, Promise, Proxy, Reflect, scrollBy, Set, String, Uint32Array, WeakMap,
   } = window;
 
@@ -149,6 +149,7 @@ export function pageTester(tools) {
 
   // After a message, some games load themselves again. That takes a moment of real time.
   const rest = (message) => {
+    changed = true;
     said = String(message);
     if (running?.times === 4) running.lines = tools.linesOf(new Error()); // It may be the fifth time in a row.
     checkWords(said);
@@ -161,6 +162,7 @@ export function pageTester(tools) {
   const GUESSES = [...Array.from({ length: 100 }, (none, index) => String(index + 1)), ...'etaoinshrdlucmfwypvbgkjqxz'];
   let questions = 0; // Asked in one go.
   dialogs.prompt = (question, value) => {
+    changed = true;
     if (++questions > 1000) { // This one needs a clever answer, which people would find.
       halt();
       throw tools.quit('Too many questions.');
@@ -253,6 +255,59 @@ export function pageTester(tools) {
     };
   }
 
+  // ------------------------------------------------ whether anything changes
+
+  // Some pages listen for clicks and run without an error, but nothing ever comes of it. Whatever may be
+  // a change counts as one, because this is only worth saying when it is certain.
+  let changed = false;
+  let runs = 0; // How many clicks ran code that was written for them.
+  let comparing = 0; // How long looking for changes has taken, in ms of the real clock.
+  let markup = '';
+  const written = () => document.documentElement.innerHTML;
+  /** A new style is no change when it looks the same as the old one. */
+  const looksSame = (element, old) => {
+    const style = getComputedStyle(element);
+    if (/[1-9]/.test(style.transitionDuration)) return false; // It may be on its way to a new look.
+    const now = element.getAttribute('style');
+    const put = (text) => (text === null ? element.removeAttribute('style') : element.setAttribute('style', text));
+    const names = new Set(element.style);
+    const read = () => [...names].map((name) => style.getPropertyValue(name)).join();
+    put(old);
+    for (const name of element.style) names.add(name);
+    const before = read();
+    put(now);
+    const same = before === read() && ![...names].some((name) => /^(--|animation)/.test(name));
+    watcher.takeRecords(); // These changes were not made by the page.
+    return same;
+  };
+  const notice = (records) => {
+    const start = clock();
+    try {
+      changed ||= (records.some(({ type }) => type !== 'attributes') && written() !== markup)
+        || records.some(({ type, attributeName: name, target, oldValue }) => type === 'attributes'
+          && (name === 'style' ? !looksSame(target, oldValue) : target.getAttribute(name) !== oldValue));
+      if (!changed) markup = written();
+    } catch {
+      changed = true;
+    }
+    comparing += clock() - start;
+    changed ||= comparing > 400;
+    if (changed) watcher.disconnect();
+  };
+  const watcher = new MutationObserver(notice);
+  const startWatching = () => {
+    changed = false;
+    markup = written();
+    watcher.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true });
+  };
+  // What these do cannot be noticed like this.
+  const SECRETIVE = 'a[href], audio, canvas, embed, iframe, input, object, select, textarea, video';
+  /** Whether the page is as it was in the beginning, although a lot was clicked that has code for it. */
+  const isStill = () => {
+    notice(watcher.takeRecords());
+    return !changed && runs >= 50 && !all(SECRETIVE).length && !all('body *').some((element) => element.localName.includes('-'));
+  };
+
   // ------------------------------------------------ hands
 
   // Otherwise a form that is not filled in correctly takes the keyboard away from the app in Firefox.
@@ -343,6 +398,8 @@ export function pageTester(tools) {
   const tap = (spot) => {
     if (!spot) return;
     controls.use(spot.target);
+    changed ||= controls.worksAlone(spot.target);
+    if (!changed && controls.runsCode(spot.target)) runs++;
     entered ||= /^[\d.,+*/=()×÷−–-]$/.test(textOf(spot.target)); // The keys of a calculator.
     mouse(spot, 'down', 1);
     mouse(spot, 'up');
@@ -518,7 +575,7 @@ export function pageTester(tools) {
     playing();
     try {
       const stage = moving && visible('canvas').length > 0;
-      tell('controls', { ...controls.conclude(), stage, deaf: !controls.hearsAnything() });
+      tell('controls', { ...controls.conclude(), stage, deaf: !controls.hearsAnything(), still: isStill() });
     } catch (error) {
       warn('The controls could not be looked at.', error);
     }
@@ -533,6 +590,7 @@ export function pageTester(tools) {
     if (wish !== 'try') return;
     try {
       controls.read(source);
+      startWatching();
       if (!again) await useEverything();
       await play({ time, most, idle: again ? 0 : 3000 });
       await startAgain();

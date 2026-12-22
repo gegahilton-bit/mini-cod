@@ -44,6 +44,7 @@ export function pageControls(tools) {
   const isRoot = (node) => node === window || node === document || node === document.documentElement || node === document.body;
   const heard = new Set();
   const wired = new WeakSet(); // Everything that ever got a listener for one of these.
+  const clicked = new WeakSet(); // Everything that ever got one for "click".
   const failed = new WeakSet(); // Got something for a click that is not a function.
   const ready = new WeakSet(); // Buttons that could be seen, and clicked, while they had code of their own.
   const met = new Set(); // The names of all buttons that could be seen, and clicked, at some moment.
@@ -65,6 +66,7 @@ export function pageControls(tools) {
         wired.add(target);
         noteReady(target);
       }
+      if (type === 'click') clicked.add(target);
     } else if (CLICKS.includes(type)) {
       failed.add(target);
     }
@@ -180,6 +182,14 @@ export function pageControls(tools) {
         return false; // Styles from other sites cannot be read.
       }
     });
+  };
+
+  /** Whether something happens without any code: the browser or a style may answer to a click. */
+  const worksAlone = (element) => Boolean(element.closest(BUILT_IN)) || changesOthers(element);
+  /** Whether a click on an element runs code that was written for it, and not just for clicks anywhere on the page. */
+  const runsCode = (element) => {
+    for (let node = element; node && !isRoot(node); node = node.parentNode) if (clicked.has(node) || node.onclick) return true;
+    return false;
   };
 
   // Buttons that are written in the page are told apart. Things that a script makes come and go,
@@ -311,7 +321,7 @@ export function pageControls(tools) {
     && (element.matches(USABLE) || listens(element) || listens(element.parentElement) || hasHand(element)) && shown(element));
 
   tools.controls = {
-    all, shown, visible, hears, hearsClicks, hearsAnything, use, inspect, hasGone, restart, conclude, usable, USABLE,
+    all, shown, visible, hears, hearsClicks, hearsAnything, runsCode, worksAlone, use, inspect, hasGone, restart, conclude, usable, USABLE,
     /** Has to come first. `source` is the page as it was written. */
     read(source) {
       began = tools.now();

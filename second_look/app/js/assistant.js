@@ -1,8 +1,9 @@
 // Producing one answer: the model writes, runs code when it helps, and any web page it makes
-// is opened and tried. If the page has problems, the model gets to fix them. When an online
-// service has reached a limit, a model on this computer carries on.
+// is opened and tried. If the page has problems, or the answer does not agree with the code, the
+// model gets to fix that. When an online service has reached a limit, a model on this computer
+// carries on.
 
-import { contradicts } from './code-check.js';
+import { contradicts, repeats } from './code-check.js';
 import { costOf, fitMessages, shorten } from './context.js';
 import { EngineError } from './engines.js';
 import { fenceLoosePage, findPage, loadParser, replaceFence } from './pages.js';
@@ -14,6 +15,7 @@ import { estimateTokens, isStuck, newId } from './text.js';
 const MOST_RUNS = 6;
 const MOST_ROUNDS = 10; // Including calls that could not be used, such as one for a tool that does not exist.
 const NO_MORE = 'No more code can be run. Answer with what is known.';
+const DIFFERS = 'Your answer does not give the same result as the code you ran. Compare the two, and write the whole answer again with the right result.';
 const REPAIRS = ['lines', 'functions', 'page']; // What the model is asked for, one after the other, until the page works.
 const LEAST_ROOM = 800; // Tokens to write with. Short answers and changed lines of a page rarely need more.
 const TOOL_COST = 320; // Tokens for the description of the tool, measured with Qwen 3.5.
@@ -34,7 +36,7 @@ export function systemPrompt({ tools, instructions = '', now = new Date() }) {
 
 /** An empty reply, ready to be filled in. `parts` holds thinking, text and code runs in order. */
 export function newReply(model) {
-  return { id: newId(), role: 'assistant', model: model.name, parts: [], status: 'running', activity: 'waiting', check: null, mismatch: false, note: '', error: null, dropped: 0, seconds: 0 };
+  return { id: newId(), role: 'assistant', model: model.name, parts: [], status: 'running', activity: 'waiting', check: null, mismatch: false, corrected: false, note: '', error: null, dropped: 0, seconds: 0 };
 }
 
 export function textOf(message) {
@@ -96,6 +98,7 @@ export async function answer({ engine, model, think, history, instructions, cont
       const request = usable.findLast((message) => message.role === 'user' && !message.fix) ?? asked;
       await fixPage(reply, asked.fix, { request, test, persist, signal, onChange });
     } else {
+      const isOff = () => !findPage(fenceLoosePage(textOf(reply))) && contradicts(resultsOf(reply), textOf(reply), toModel(asked, model).text);
       await persist(async (current) => {
         const tools = run && current.model.tools ? [TOOL] : [];
         const { messages, room, dropped } = fitMessages({
@@ -105,10 +108,10 @@ export async function answer({ engine, model, think, history, instructions, cont
           extra: tools.length ? TOOL_COST : 0,
         });
         Object.assign(reply, { parts: [], model: current.model.name, dropped });
-        await write(reply, { ...current, messages, room, tools, run });
+        const talked = await write(reply, { ...current, messages, room, tools, run });
+        if (talked && isOff()) await correct(reply, { ...current, messages: talked, isOff });
       }, 'answer');
-      const runs = reply.parts.filter((part) => part.type === 'code' && part.ok && part.computed);
-      reply.mismatch = contradicts(runs.map((part) => part.output), textOf(reply), toModel(asked, model).text);
+      reply.mismatch = isOff();
       if (test) await checkPage(reply, { request: asked, test, persist, signal, onChange });
     }
     reply.status = 'done';
@@ -131,6 +134,7 @@ export async function answer({ engine, model, think, history, instructions, cont
 
 // ---------------------------------------------------------------- writing
 
+/** Returns the whole talk with the model, or null when the answer is not complete. */
 async function write(reply, { messages, room, tools, run, onChange, ...talk }) {
   const results = new Map();
   let rounds = 0;
@@ -168,11 +172,12 @@ async function write(reply, { messages, room, tools, run, onChange, ...talk }) {
     }
     if (turn.stuck === 'text') {
       reply.note = 'stuck';
-      return;
+      return null;
     }
     if (turn.text.trim()) {
-      if (turn.reason === 'length') reply.note = 'cut';
-      return;
+      if (turn.reason !== 'length') return [...messages, { role: 'assistant', text: turn.text }];
+      reply.note = 'cut';
+      return null;
     }
     // Nothing was written. Thinking may have used up all the room or gone round in circles.
     if (think && (turn.stuck || turn.reason === 'length')) {
@@ -262,6 +267,31 @@ async function runCall(call, { results, reply, run, signal, onChange }) {
 }
 
 // ---------------------------------------------------------------- checking
+
+/** What code printed that really worked something out. */
+function resultsOf(reply) {
+  return reply.parts.filter((part) => part.type === 'code' && part.ok && part.computed).map((part) => part.output);
+}
+
+/** Has an answer written again that gives another result than the code. The new one is only taken if it agrees with it. */
+async function correct(reply, { messages, isOff, onChange, ...talk }) {
+  const wish = [...messages, { role: 'user', text: DIFFERS }];
+  const room = talk.context - wish.reduce((sum, message) => sum + costOf(message), 0) - 128;
+  if (room < LEAST_ROOM) return;
+  reply.activity = 'correcting';
+  onChange();
+  const part = reply.parts.findLast(({ type }) => type === 'text');
+  const first = part.text;
+  try {
+    const turn = await listen({ ...talk, messages: wish, tools: [], room, onChange, into: { parts: [] } });
+    if (turn.stuck || turn.reason === 'length') return;
+    part.text = turn.text;
+    reply.corrected = repeats(resultsOf(reply), textOf(reply)) && !isOff();
+  } catch {
+    // The answer is already there, so nothing is lost when this is stopped or fails.
+  }
+  if (!reply.corrected) part.text = first;
+}
 
 /** Tries out the page in an answer, if there is one, and puts a repaired version in its place. */
 async function checkPage(reply, options) {

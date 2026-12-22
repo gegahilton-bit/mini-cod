@@ -43,24 +43,62 @@ function isText(node) {
   return node.type === 'BinaryExpression' && node.operator === '+' && (isText(node.left) || isText(node.right));
 }
 
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** What the numbers mean that code printed for a day of the week or a month. They count from 0, which is easy to get wrong. */
+export function explainNumbers(tree, output) {
+  return [['Day', WEEKDAYS], ['Month', MONTHS]].map(([part, names]) => {
+    if (!prints(tree, new RegExp(`^get(UTC)?${part}$`))) return '';
+    const known = [...new Set(output.match(/(?<![\d.,:/-])\d{1,2}(?![\d.,:/-]*\d)/g))].filter((number) => names[number]);
+    return known.length ? `(In get${part}(), ${known.map((number) => `${number} is ${names[number]}`).join(', ')}.)` : '';
+  }).filter(Boolean).join('\n');
+}
+
+/** Whether code prints what a method such as getDay() returned, just as it is. */
+function prints(tree, method) {
+  const nodes = [...nodesOf(tree)];
+  const isCall = (node) => node?.type === 'CallExpression' && method.test(node.callee.property?.name);
+  const names = nodes.filter((node) => node.type === 'VariableDeclarator' && isCall(node.init)).map((node) => node.id.name);
+  const holds = (node) => {
+    if (node?.type === 'Identifier') return names.includes(node.name);
+    if (node?.type === 'BinaryExpression') return isText(node) && [node.left, node.right].some(holds);
+    return isCall(node) || [...(node?.expressions ?? []), ...(node?.elements ?? []), ...(node?.properties ?? []).map((item) => item.value)].some(holds);
+  };
+  const logged = nodes.flatMap((node) => (node.type === 'CallExpression' && node.callee.object?.name === 'console' ? node.arguments : []));
+  return [...logged, tree.body.at(-1)?.expression].some(holds);
+}
+
 /** False for output that settles nothing, such as an empty one or NaN. */
 export function provesSomething(output) {
   return !/^(\s|NaN|undefined|null|-?Infinity|\[object \w+\])*$/.test(output);
 }
 
 /**
- * True when the answer gives other numbers than the code that was run for it. Rounded numbers, fractions,
- * percentages and "1.2 million" count as the same, and numbers repeated from the question do not count.
- * Single digits are often written as words, so when the code printed nothing longer, nothing is compared.
+ * True when the answer gives another day of the week or other numbers than the code that was run for it.
+ * Rounded numbers, fractions, percentages and "1.2 million" count as the same, and what is repeated from
+ * the question or belongs to a block of code does not count. Single digits are often written as words, so
+ * when the code printed nothing longer, no numbers are compared.
  */
 export function contradicts(outputs, answer, question) {
   const output = outputs.join('\n');
+  const [printed, named] = [weekdays(output), weekdays(answer)];
+  if (printed.length === 1 && !named.includes(printed[0]) && named.filter((day) => !weekdays(question).includes(day)).length === 1) return true;
   if (!numbers(output).some((digits) => digits.length > 1)) return false;
   const text = answer.replace(/^\s*\d+[.)]\s/gm, ''); // The numbers of a list.
   if (shareNumber(text, output)) return false;
   const known = [...numbers(question), ...pieces(question)];
-  return numbers(text).some((given) => !known.includes(given));
+  return numbers(text.replace(/```[\s\S]*?(```|$)/g, '')).some((given) => !known.includes(given));
 }
+
+/** True when a result of the code can be found in the answer. */
+export function repeats(outputs, answer) {
+  const output = outputs.join('\n');
+  return shareNumber(answer, output) || weekdays(output).some((day) => weekdays(answer).includes(day));
+}
+
+/** The first three letters of every day of the week in a text, also in "Sun Jul 20 1969". */
+const weekdays = (text) => [...new Set(text.match(/\b(Sun|Mon|Tue|Wed|Thu|Fri|Sat)(?=(s|nes|rs|ur)?day\b| [A-Z][a-z]{2} \d)/g))];
 
 function shareNumber(one, other) {
   const [these, those] = [one, other].map((text) => [...numbers(text), ...fractions(text)]);

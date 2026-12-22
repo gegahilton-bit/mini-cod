@@ -1,6 +1,9 @@
 # Second Look: a free AI assistant that tests its own work
 
-![Second Look](docs/screenshot.png)
+![A chat with a request for a tic-tac-toe game. Under the answer a yellow tag says "Page tested: no errors", and the finished game is open next to it.](docs/screenshot.png)
+
+*The game in this picture was written by `qwen3.5:4b`, a free model of 3.4 GB, in six
+minutes on a computer without a graphics card.*
 
 A chat app for open AI models. It runs in your browser, costs nothing, and can
 keep everything on your own computer. Sums are worked out with code instead of
@@ -17,7 +20,7 @@ goes wrong is sent back to the model to be fixed.
 | # | Feature | Where |
 |---|---------|-------|
 | 1 | Runs open models on your computer with [Ollama](https://ollama.com), LM Studio or llama.cpp, or online with the free models of [OpenRouter](https://openrouter.ai) | `engines.js` |
-| 2 | Works out sums, counts and dates with JavaScript in a sandbox, and shows the code | `runner.js` |
+| 2 | Works out sums, counts and dates with JavaScript in a sandbox, and shows the code | `runner.js`, `code-check.js`, `calendar.js` |
 | 3 | Opens every web page the model writes, uses its buttons and keys, plays it for up to ten minutes in fast motion, and has errors, endless loops, blank screens and dead buttons repaired | `pages.js`, `page-tester.js`, `page-controls.js`, `repair.js`, `patch.js` |
 | 4 | Never leaves you stuck at a limit: a model on your computer can be used as much as you like, and it takes over when the free online requests are used up | `patience.js`, `assistant.js` |
 | 5 | Says under each answer what was checked. Yellow always means "checked" | `check.js` |
@@ -77,7 +80,8 @@ question ──► model ──► writes code? ──► sandbox runs it ──
 * **Code** runs in a worker inside a sandboxed frame, without network, for up to
   five seconds. "Worked out with code" appears only if the code really computed
   something. Code that merely prints an answer does not count, and an answer that
-  gives a different number than the code is marked in red.
+  gives a different number or day of the week than the code is marked in red. Dates
+  mean days on a calendar here, so they come out the same in every time zone.
 * **Pages** run in two nested sandboxed frames. They cannot reach the app, your
   chats or your settings, and can load only a short list of well-known libraries,
   fonts and picture sites. Every loop, and every function that calls itself, gets a
@@ -88,9 +92,10 @@ question ──► model ──► writes code? ──► sandbox runs it ──
   next, so up to ten minutes of play fit into three seconds. That is enough to lose
   a game or to let the time run out, which is when many mistakes show.
 * **Dead buttons** are noticed too: buttons and cards with no code behind them, or
-  that stop working after a new start, links that lead nowhere, and games that react
-  to no key or click. So are words like "undefined" or "NaN" that get onto a page by
-  mistake. The model is told what to look for in its code.
+  that stop working after a new start, links that lead nowhere, games that react to
+  no key or click, and pages where nothing changes, whatever is clicked. So are words
+  like "undefined" or "NaN" that get onto a page by mistake. The model is told what
+  to look for in its code.
 * **Remarks** are for what may be meant that way, such as a button that stayed
   disabled the whole time. Nothing is changed because of them unless you ask for it.
 * **A repair** is a few changed lines, not the whole page again. Small models tend

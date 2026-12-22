@@ -614,6 +614,9 @@ test('an answer that says something else than the code is found', () => {
     ['95.2', 'About 100.'],
     ['[120,345]', 'They are 121 and 346.'],
     ['0.125', 'The chance is 1/6.'],
+    ['Sunday', 'It was a **Wednesday**.'],
+    ['0\n(In getDay(), 0 is Sunday.)', '20 July 1969 was a Wednesday.', 'What day was 20 July 1969?'],
+    ['Sun Jul 20 1969', 'No, it was a Saturday, not a Monday.', 'Was 20 July 1969 a Monday?'],
   ]) assert.equal(contradicts([output], text, question), true, `${output} | ${text}`);
   for (const [output, text, question = 'How much is it?'] of [
     ['32.256000000000004', 'That is £32.26 each.'],
@@ -634,13 +637,43 @@ test('an answer that says something else than the code is found', () => {
     ['0.1667', 'The chance is $\\frac{1}{6}$.'],
     ['6', 'There are six of them, or 2 for each of the 3.'],
     ['Sunday', 'It was a Sunday, 14 days before the 3rd.'],
+    ['Sunday', 'Es war ein Sonntag.'],
+    ['Friday', 'If today is Wednesday, it is Friday in 100 days.', 'Today is Wednesday. What day is it in 100 days?'],
+    ['Friday', 'Yes, that is a Friday, and the day before is a Thursday.', 'Is 5 June 2026 a Friday?'],
+    ['Friday', 'Yes. It comes after Thursday.', 'Is 5 June 2026 a Friday, the day after Thursday?'],
+    ['Sat Jun 22 2024', 'It is 22 June 2024. The office is open from Monday to Friday.'],
+    ['Monday\nFriday', 'The third one is a Wednesday.'],
     ['7919 is prime', 'Yes, it is.'],
     ['12', 'That makes twelve.'],
     ['3486784401 2147483648', '3^20 is larger than 2^31.', 'Which is larger, 3^20 or 2^31?'],
     ['3486784401', '1. Both were worked out.\n2. The first one is larger.'],
+    ['true', 'Here it is:\n```js\nconst sizes = [120, 345];\n```\nIt works.', 'Write a list of sizes'],
+    ['442450701', 'The result:\n```\n442450701\n```\nThat has 9 digits, or about 28 bits.'],
   ]) assert.equal(contradicts([output], text, question), false, `${output} | ${text}`);
   assert.equal(contradicts([], 'It is 4711.', 'What is it?'), false, 'nothing was run');
   assert.equal(contradicts(['17', '4711'], 'It is 17.', 'What is it?'), false, 'one of several runs');
+});
+
+test('printed numbers for days and months are explained, because they count from 0', () => {
+  const explain = (code, output) => prepareCode(acorn, code).explain(output);
+  for (const [code, output, note] of [
+    ['console.log(new Date("1969-07-20").getDay());', '0', '(In getDay(), 0 is Sunday.)'],
+    ['new Date(1969, 6, 20).getUTCDay()', '0', '(In getDay(), 0 is Sunday.)'],
+    ['const day = new Date("1969-07-21").getDay(); console.log("Day of the week:", day)', 'Day of the week: 1', '(In getDay(), 1 is Monday.)'],
+    ['console.log(`Day ${d.getDay()} of ${days}`)', 'Day 6 of 31', '(In getDay(), 6 is Saturday.)'],
+    ['console.log("Day: " + d.getDay())', 'Day: 3', '(In getDay(), 3 is Wednesday.)'],
+    ['console.log([a.getDay(), b.getDay()])', '[1, 5]', '(In getDay(), 1 is Monday, 5 is Friday.)'],
+    ['console.log({ month: d.getMonth(), year: d.getFullYear() })', '{ month: 6, year: 1969 }', '(In getMonth(), 6 is July.)'],
+  ]) assert.equal(explain(code, output), note, code);
+  for (const [code, output] of [
+    ['console.log(names[new Date("1969-07-20").getDay()])', 'Sunday'],
+    ['console.log(d.getMonth() + 1)', '7'],
+    ['const month = d.getMonth(); console.log(month + 1)', '7'],
+    ['let n = 0; for (const d of dates) if (d.getDay() === 5) n++; console.log(n)', '3'],
+    ['console.log(new Date("1969-07-20").getDate())', '20'],
+    ['console.log(d.getDay(), d.toISOString())', 'NaN'],
+    ['', ''],
+  ]) assert.equal(explain(code, output), '', code);
 });
 
 test('code that printed nothing of use proves nothing', () => {
@@ -648,9 +681,48 @@ test('code that printed nothing of use proves nothing', () => {
   for (const output of ['0', 'false', 'Sunday', 'Total: NaN of 3', '[ 1, 2 ]']) assert.equal(provesSomething(output), true, output);
 });
 
-test('a reply remembers that its answer differs from the code', async () => {
-  const reply = (said, result = {}) => ask(script([call('6 * 7')], [text(said)]), { run: async () => ({ ok: true, output: '42', ms: 1, computed: true, ...result }) });
-  assert.equal((await reply('It is 42.')).mismatch, false);
-  assert.equal((await reply('It is 45.')).mismatch, true);
-  assert.equal((await reply('It is 45.', { ok: false })).mismatch, false, 'code that failed is not compared');
+test('an answer that differs from the code is written again, and the new one has to agree', async () => {
+  const sum = (...answers) => {
+    const engine = script([call('6 * 7')], ...answers.map((said) => (typeof said === 'string' ? [text(said)] : said)));
+    return { engine, reply: ask(engine, { question: 'How much is it?', run: async () => ({ ok: true, output: '42', ms: 1, computed: true }) }) };
+  };
+  const state = async ({ reply }) => { const { status, mismatch, corrected, activity, parts } = await reply; return [status, mismatch, corrected, activity, kinds({ parts }), parts.at(-1).text]; };
+
+  const right = sum('It is 42.');
+  assert.deepEqual(await state(right), ['done', false, false, '', 'code,text', 'It is 42.']);
+  assert.equal(right.engine.requests.length, 2, 'nothing to correct');
+
+  const slip = sum('It is 45.', 'Sorry, it is **42**.');
+  assert.deepEqual(await state(slip), ['done', false, true, '', 'code,text', 'Sorry, it is **42**.']);
+  const { messages, tools, limit } = slip.engine.requests[2];
+  assert.deepEqual(messages.map(({ role }) => role), ['system', 'user', 'assistant', 'tool', 'assistant', 'user']);
+  assert.equal(messages[4].text, 'It is 45.');
+  assert.match(messages[5].text, /not give the same result as the code.*write the whole answer again/);
+  assert.equal(tools.length, 0);
+  assert.ok(limit > 10000);
+
+  for (const [what, second] of [
+    ['the same again', 'It is 45.'], ['another wrong one', 'It is 47.'], ['no result at all', 'Sorry about that. It is right now.'], ['nothing', ''],
+    ['cut off', [text('Sorry, it is 42, because'), end('length')]], ['without end', [text('It is 42 over and over. '.repeat(500))]], ['a failure', new EngineError('unreachable', 'Gone.')],
+  ]) assert.deepEqual(await state(sum('It is 45.', second)), ['done', true, false, '', 'code,text', 'It is 45.'], what);
+
+  const failed = await ask(script([call('6 * 7')], [text('It is 45.')]), { run: async () => ({ ok: false, output: '42', ms: 1, computed: true }) });
+  assert.equal(failed.mismatch, false, 'code that failed is not compared');
+});
+
+test('a page is not written again because of a number in it', async () => {
+  const engine = script([call('primes.length')], [text(`Primes up to 97:\n\n${block(page('97'))}`)]);
+  const reply = await ask(engine, { run: async () => ({ ok: true, output: '25', ms: 1, computed: true }), test: async () => report() });
+  assert.deepEqual([reply.status, reply.mismatch, reply.corrected, engine.requests.length], ['done', false, false, 2]);
+});
+
+test('a correction can be stopped, and is left out when there is no room or the answer is not complete', async () => {
+  const run = async () => ({ ok: true, output: '42', ms: 1, computed: true });
+  const stop = new AbortController();
+  const stopped = await ask(script([call('6 * 7')], [text('It is 45.')], () => { stop.abort(); return [text('It is 42.')]; }), { run, signal: stop.signal });
+  assert.deepEqual([stopped.status, stopped.mismatch, textOf(stopped)], ['done', true, 'It is 45.']);
+  const cut = await ask(script([call('6 * 7')], [text('It is 45, and'), end('length')]), { run });
+  assert.deepEqual([cut.note, cut.mismatch, textOf(cut)], ['cut', true, 'It is 45, and']);
+  const full = await ask(script([call('6 * 7')], [text('It is 45.')]), { run, context: 1000 });
+  assert.deepEqual([full.status, full.mismatch], ['done', true]);
 });

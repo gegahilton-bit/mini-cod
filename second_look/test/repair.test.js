@@ -139,7 +139,8 @@ test('which of two pages is better', () => {
   const report = (...problems) => ({ problems });
   const [error, idle, deaf] = [{ kind: 'error', text: 'TypeError: a' }, { kind: 'idle', text: 'b' }, { kind: 'deaf', text: 'c' }];
   const unreadable = { kind: 'error', text: 'SyntaxError: d' };
-  for (const [better, worse] of [[[], [idle]], [[idle], [error]], [[error], [deaf]], [[error, deaf], [unreadable]], [[idle], [idle, idle]]]) {
+  const still = { kind: 'still', text: 'e' };
+  for (const [better, worse] of [[[], [idle]], [[idle], [error]], [[error], [deaf]], [[error, deaf], [unreadable]], [[error, deaf], [still]], [[idle], [idle, idle]]]) {
     assert.ok(isBetter(report(...better), report(...worse)));
     assert.ok(!isBetter(report(...worse), report(...better)));
   }

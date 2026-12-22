@@ -125,9 +125,9 @@ function isPair(answer, start, old, now) {
 
 // ---------------------------------------------------------------- whether it helped
 
-const WEIGHT = { stuck: 6, blank: 6, storm: 6, deaf: 6, error: 3, idle: 2, slip: 2, missing: 1, link: 1, note: 1 };
+const WEIGHT = { still: 12, stuck: 6, blank: 6, storm: 6, deaf: 6, error: 3, idle: 2, slip: 2, missing: 1, link: 1, note: 1 };
 
-/** A script that cannot be read hides every other mistake in it, so it counts for the most. */
+/** A script that cannot be read hides every other mistake in it, so it counts for the most. So does one that never gets anything done. */
 function severity({ problems }) {
   return problems.reduce((sum, { kind, text }) => sum + (/^SyntaxError/.test(text) ? 12 : WEIGHT[kind] ?? 3), 0);
 }

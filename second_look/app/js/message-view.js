@@ -195,7 +195,7 @@ export class ReplyView {
   }
 
   #showParts(running) {
-    const { parts, check } = this.message;
+    const { parts, check, activity } = this.message;
     // An unreadable tool call is taken back, so the list can also get shorter.
     for (const { view } of this.#views.splice(parts.length)) view.root.remove();
     parts.forEach((part, index) => {
@@ -206,7 +206,7 @@ export class ReplyView {
         else this.body.append(view.root);
         this.#views[index] = { part, view };
       }
-      const active = running && !check && index === parts.length - 1;
+      const active = running && !check && activity !== 'correcting' && index === parts.length - 1;
       this.#views[index].view.update(part, active);
     });
   }
@@ -225,6 +225,7 @@ export class ReplyView {
       thinking: 'Thinking',
       writing: 'Writing',
       running: 'Running code',
+      correcting: 'The answer does not agree with the code, so it is written again',
       testing: 'Opening the page and trying it out',
       fixing: `Found ${count(check?.problems.length ?? 1, 'problem')}, fixing the page${check?.round > 1 ? `, attempt ${check.round}` : ''}${check?.progress ? ` (${Math.round(check.progress * 100)}%)` : ''}`,
     }[activity] ?? 'Working';

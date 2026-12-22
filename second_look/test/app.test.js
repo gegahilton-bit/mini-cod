@@ -226,7 +226,16 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
 
   test('code counts as a check only when it proves something', async () => {
     assert.match(await (await ask('Just guess')).locator('.tag').innerText(), /Not checked/);
-    assert.match(await (await ask('Let it differ')).locator('.tag').innerText(), /The answer gives a different number than the code/);
+    assert.match(await (await ask('Let it differ')).locator('.tag').innerText(), /The answer gives a different result than the code/);
+  });
+
+  test('an answer that does not agree with the code is written again', async () => {
+    const reply = await ask('Make a slip');
+    assert.match(await reply.locator('.tag').innerText(), /Worked out with code/);
+    assert.equal(await reply.locator('.prose').innerText(), 'Sorry, the result is 42.');
+    assert.match(await reply.locator('.tag').textContent(), /At first the answer gave a different result than the code, so the model wrote it again/);
+    await page.reload();
+    assert.match(await page.locator('.reply').textContent(), /the result is 42\.[\s\S]*Worked out with code[\s\S]*wrote it again/, 'it is still said after a reload');
   });
 
   test('a broken page is found, sent back and shown fixed', async () => {
@@ -449,6 +458,38 @@ ${code}
     assert.deepEqual(unused, [[['#next', 'Next', 3], ['#off', 'Off', 3]], [['#off', 'Off', 3]], [['#next', 'Next', 3]]]);
   });
 
+  test('a page where nothing changes is found, and one that only looks like it is not blamed', async () => {
+    const game = (code, style = '') => `<!doctype html><style>.card { display: inline-block; width: 60px; height: 60px; background: #ccc; cursor: pointer; ${style} }</style>
+      <h1 id="top">Cards</h1><div id="game"></div>
+      <script>
+        const game = document.getElementById('game'), names = ['A', 'B', 'A', 'B'];
+        let open = [], clicks = 0;
+        const draw = () => {
+          game.innerHTML = '';
+          names.forEach((name, i) => { const card = document.createElement('div'); card.className = 'card'; card.addEventListener('click', () => flip(card, i)); game.append(card); });
+        };
+        const flip = (card, i) => { ${code} };
+        draw();
+      </script>`;
+    const text = 'Nothing on the page changes, whatever is clicked';
+    const dead = await tryOut(
+      game('if (open.length < 2) return; card.textContent = names[i];'),
+      game('open = [i]; card.style.background = "#ccc"; card.style.width = "60px";'),
+      game('open.push(i); draw();'),
+    );
+    assert.deepEqual(dead.map((problems) => problems.map(([what]) => what)), [[text], [text], [text]]);
+    const fine = await tryOut(
+      game('card.style.background = "gold";'),
+      game('card.style.transform = "rotate(180deg)";', 'transition: transform 1s;'),
+      game('if (++clicks > 40) card.textContent = names[i];'),
+      game('setTimeout(() => { card.textContent = names[i]; }, 5000);'),
+      game('alert(names[i]);'),
+      game('document.title = names[i];'),
+      game('game.style.setProperty("--size", ++clicks);'),
+    );
+    assert.deepEqual(fine, fine.map(() => []));
+  });
+
   test('a page that keeps writing to the console does not fill up the memory', async () => {
     let written = 0;
     page.on('console', () => { written++; });
@@ -559,6 +600,24 @@ ${code}
       return new Runner().run('lines = [1, 2]; size = 3; number = 4; lines.length + size + number');
     });
     assert.equal(result.output, '9');
+  });
+
+  test('code gets the same day of the week west and east of London', async () => {
+    for (const timezoneId of ['America/New_York', 'Asia/Tokyo']) {
+      const context = await browser.newContext({ timezoneId });
+      const there = await context.newPage();
+      await there.goto(url);
+      const outputs = await there.evaluate(async () => {
+        const { Runner } = await import('/js/runner.js');
+        const runner = new Runner();
+        const codes = ['console.log(new Date("1969-07-20").getDay())', 'new Date(1969, 6, 20)', 'new Date("2024-07-20T15:00:00Z").getHours()'];
+        const results = [];
+        for (const code of codes) results.push((await runner.run(code)).output);
+        return results;
+      });
+      await context.close();
+      assert.deepEqual(outputs, ['0\n(In getDay(), 0 is Sunday.)', '1969-07-20T00:00:00.000Z (Sun Jul 20 1969)', timezoneId === 'Asia/Tokyo' ? '0' : '11']);
+    }
   });
 
   test('a page that cannot be fixed is not called good', async () => {

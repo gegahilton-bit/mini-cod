@@ -438,6 +438,27 @@ test('blank pages count only when nothing else explains them', () => {
   assert.match(describe([], prepared, { before: { emptyCanvas: true }, after: { emptyCanvas: true } }).problems[0].text, /canvas/);
 });
 
+test('a page where clicks change nothing is only a problem when that is certain', () => {
+  const page = (code, more = '') => `<!doctype html><button id="b">Go</button>${more}\n<script>\nlet n = 0;\ndocument.getElementById('b').onclick = () => { ${code} };\n</script>`;
+  const round = { type: 'controls', idle: [], live: ['#b'], links: [], unknown: [], still: true };
+  const found = (source, events = [round], state = {}) => describe(events, preparePage(source, { acorn }), state).problems.map(({ kind, line }) => [kind, line]);
+  assert.deepEqual(found(page('n++;')), [['still', 4]]);
+  assert.deepEqual(found(page('n++;', '<b onclick="n--">Less</b>')), [['still', undefined]], 'it could be either of the two');
+  assert.deepEqual(found(page('n++;', '<style>b { cursor: default; } /* fetch, scroll */</style><img src="https://example.com/a.png">'),
+    [round, { type: 'blocked', url: 'https://example.com/a.png', use: 'img-src' }]), [['still', 4]]);
+
+  const unseen = ['new AudioContext();', 'console.log(n);', 'navigator.vibrate(100);', 'open("https://example.com");', 'if (new Date().getMonth() === 11) show();', 'localStorage.n = n;',
+    'document.execCommand("copy");', 'end.scrollIntoView();', 'addEventListener("keydown", go);', 'box.ondblclick = go;', 'box.onmousedown = go;', 'box.animate([], 100);', 'clearInterval(reminder);'];
+  for (const code of unseen) assert.deepEqual(found(page(code)), [], code);
+  assert.deepEqual(found(page('n++;', '<script src="https://example.com/sound.js"></script>')), []);
+  assert.deepEqual(found(page('if (n) go();', '<img src="https://example.com/a.png" onload="n++">'), [round, { type: 'blocked', url: 'https://example.com/a.png', use: 'img-src' }]), []);
+
+  assert.deepEqual(found(page('n++;'), [{ ...round, still: false }]), []);
+  assert.deepEqual(found(page('n++;'), [round, round]), [], 'it has loaded itself again');
+  for (const state of [{ hidden: true }, { loaded: false }]) assert.deepEqual(found(page('n++;'), [round], state), []);
+  assert.deepEqual(found(page('n++;'), [round, { type: 'error', message: 'TypeError: x' }]), [['error', undefined]]);
+});
+
 test('what was tried reads naturally', () => {
   assert.equal(describeTried({ buttons: 3, fields: 1, keys: 10 }), '3 buttons, 1 box and 10 keys');
   assert.equal(describeTried({ buttons: 1, fields: 0, keys: 10, seconds: 600 }), '1 button, 10 keys and 10 min of random play in fast motion');

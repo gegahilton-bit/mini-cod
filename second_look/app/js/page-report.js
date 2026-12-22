@@ -111,6 +111,15 @@ export function describe(events, prepared, { loaded = true, starts = 1, before, 
       add({ kind: 'blank', text: 'Nothing is ever drawn on the canvas', hint: 'Check that the drawing code runs, has a size to draw in, uses colours that can be seen, and is not painted over afterwards.' });
     }
   }
+  // Pictures from other sites do not load during the test, and some pages wait for them.
+  const waits = lostScript || (outside.size > 0 && /\b(on)?(load|error|complete|decode|naturalWidth)\b/.test(source));
+  if (!problems.length && !waits && !hidden && loaded && controls.length === 1 && controls[0].still === true && !UNSEEN.test(withoutStyles(source))) {
+    const clicks = [...source.matchAll(/\bonclick\s*=|addEventListener\(\s*['"`]click\b/g)];
+    add({
+      kind: 'still', text: 'Nothing on the page changes, whatever is clicked', ...(clicks.length === 1 && lineAt(clicks[0].index)),
+      hint: 'The code for a click runs without an error, but it leaves everything as it was. Go through it step by step with the first values, and make the first click change something that can be seen.',
+    });
+  }
 
   return {
     problems: problems.slice(0, 6),
@@ -193,6 +202,17 @@ function isAbout(source, word) {
 
 // ---------------------------------------------------------------- what does nothing
 
+const withoutStyles = (source) => source.replace(/<style\b[\s\S]*?<\/style\s*>/gi, '');
+
+/** Signs that a click may do something that nobody can see on the page, or that the page waits for something else than clicks. */
+const UNSEEN = new RegExp([
+  /<script[^>]*\ssrc\b|<link[^>]*stylesheet|<(animate|set\b|marquee)/,
+  /\b(audio|\w*AudioContext|speechSynthesis|console|navigator|location|history|cookie|fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|indexedDB|Notification|Date|isTrusted)\b/,
+  /scroll|selection|fullscreen|pointerLock|popover|styleSheet|cssRules|insertRule|execCommand|attachShadow|postMessage|beginElement|\bdownload\b/,
+  /\b(animate|blur|cancelAnimationFrame|clear(Interval|Timeout)|close|focus|open|print|share|submit)\s*\(/,
+  /(['"`]|\bon)(dblclick|contextmenu|mouse\w+|pointer\w+|touch\w+|drag\w*|drop|wheel|key\w+|paste|copy|gamepad\w*|device\w*)\b/,
+].map((pattern) => pattern.source).join('|'), 'i');
+
 const GAME = /\bgame\s?over\b|\bscore\b|\byou (win|won|lose|lost)\b|\blives\b/i;
 const BY_ITSELF = /getGamepads|auto-?play|autopilot|\bdemo\b|simulat|screen ?saver|self-playing|\b(AI|bots?)\b/i;
 const CLICK = /addEventListener\(\s*['"`](?:(?:dbl)?click|(?:mouse|pointer)(?:down|up)|touch(?:start|end))\b|\.on(?:click|mousedown|mouseup|pointerdown|pointerup|touchstart|touchend)\s*=/;
@@ -213,7 +233,7 @@ function describeControls(rounds, source, lineAt) {
   const list = (key) => rounds.flatMap((round) => (Array.isArray(round[key]) ? round[key] : []));
   if (!rounds.length) return { problems, notes, idle: accused, unused: [] };
 
-  const words = source.replace(/<style\b[\s\S]*?<\/style\s*>/gi, '');
+  const words = withoutStyles(source);
   if (rounds.every(({ deaf }) => deaf) && rounds.some(({ stage }) => stage) && GAME.test(words) && !BY_ITSELF.test(words)) {
     problems.push({ kind: 'deaf', text: 'It cannot be played: the page does not react to keys, clicks or touch', hint: 'Add the controls: listen for keydown, and for clicks or touch as well.' });
   }

@@ -1,6 +1,7 @@
 // Running small pieces of JavaScript for the model, so that sums and counts are worked out, not guessed.
 
-import { computes, provesSomething } from './code-check.js';
+import { countsDays, useCalendar } from './calendar.js';
+import { computes, explainNumbers, provesSomething } from './code-check.js';
 import { loadParser } from './pages.js';
 import { newId } from './text.js';
 
@@ -13,7 +14,7 @@ export const TOOL = {
     description: 'Runs JavaScript and returns what it prints. Use it for arithmetic, counting, dates, sorting and puzzles that code can settle. It has no internet, no files and no web page.',
     parameters: {
       type: 'object',
-      properties: { code: { type: 'string', description: 'The JavaScript to run. Print the result with console.log.' } },
+      properties: { code: { type: 'string', description: 'The JavaScript to run. Print the result with console.log, and days and months by name.' } },
       required: ['code'],
     },
   },
@@ -39,9 +40,10 @@ function tidy(code) {
 }
 
 /**
- * Returns { runnable, computed }. In `runnable` the last expression is the result, as in a console, so
- * code that forgets to print still gives an answer. `computed` is false when the code only prints
- * something fixed. Throws an error with a readable message when the code does not parse.
+ * Returns { runnable, computed, explain }. In `runnable` the last expression is the result, as in a console,
+ * so code that forgets to print still gives an answer. `computed` is false when the code only prints
+ * something fixed. `explain(output)` says what printed numbers mean when they are easy to get wrong.
+ * Throws an error with a readable message when the code does not parse.
  */
 export function prepareCode(acorn, code) {
   let tree;
@@ -58,11 +60,11 @@ export function prepareCode(acorn, code) {
     const line = code.split('\n')[(error.loc?.line ?? 1) - 1]?.trim() ?? '';
     throw new Error(`SyntaxError: ${error.message.replace(/ \(\d+:\d+\)$/, '')}, on line ${error.loc?.line ?? 1}: ${line}`);
   }
-  const computed = computes(tree);
+  const found = { runnable: code, computed: computes(tree), explain: (output) => explainNumbers(tree, output) };
   const last = tree.body.at(-1);
-  if (last?.type !== 'ExpressionStatement' || last.directive === 'use strict') return { runnable: code, computed };
+  if (last?.type !== 'ExpressionStatement' || last.directive === 'use strict') return found;
   const { start, end } = last.expression;
-  return { runnable: `${code.slice(0, last.start)}return (${code.slice(start, end)}\n);`, computed };
+  return { ...found, runnable: `${code.slice(0, last.start)}return (${code.slice(start, end)}\n);` };
 }
 
 export class Runner {
@@ -73,7 +75,7 @@ export class Runner {
   async run(code, signal) {
     signal?.throwIfAborted();
     const acorn = await loadParser();
-    let prepared = { runnable: code, computed: true };
+    let prepared = { runnable: code, computed: true, explain: () => '' };
     if (acorn) {
       try {
         prepared = prepareCode(acorn, code);
@@ -82,8 +84,9 @@ export class Runner {
       }
     }
     try {
-      const result = await this.#send(prepared.runnable, signal);
-      const output = result.output || (result.ok ? '(The code ran but printed nothing. Print the result with console.log.)' : '');
+      const result = await this.#send({ code: prepared.runnable, before: countsDays(code) ? `(${useCalendar})();` : '' }, signal);
+      const note = result.ok && (result.output ? prepared.explain(result.output) : '(The code ran but printed nothing. Print the result with console.log.)');
+      const output = [result.output, note].filter(Boolean).join('\n');
       return { ok: result.ok, output, ms: Math.round(result.ms), computed: prepared.computed && provesSomething(result.output) };
     } catch (error) {
       signal?.throwIfAborted();
@@ -92,7 +95,7 @@ export class Runner {
     }
   }
 
-  async #send(code, signal) {
+  async #send(work, signal) {
     await this.#open();
     const id = newId();
     const target = this.#frame.contentWindow;
@@ -113,7 +116,7 @@ export class Runner {
       const late = setTimeout(() => finish(reject, new Error('no reply from the sandbox')), LIMIT + 5000);
       addEventListener('message', receive);
       signal?.addEventListener('abort', stop, { once: true });
-      target.postMessage({ id, code, limit: LIMIT }, '*');
+      target.postMessage({ id, ...work, limit: LIMIT }, '*');
     });
   }
 

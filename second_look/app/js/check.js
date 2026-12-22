@@ -10,15 +10,19 @@ const RUNS = 'This shows that the page runs, not that it does everything you ask
  * `kind` is 'pass', 'fail', 'partly' or 'none'. `more` has the details, one line each.
  * `problems` is what the model can be asked to fix. For a good page, these are remarks that may be nothing.
  */
-export function describeCheck({ status, check, mismatch, parts }) {
+export function describeCheck({ status, check, mismatch, corrected, parts }) {
   if (check) return describePage(check);
   if (status !== 'done') return null;
   const runs = parts.filter((part) => part.type === 'code' && part.ok);
   if (mismatch) {
-    return { kind: 'fail', text: 'The answer gives a different number than the code', more: ['Open “Ran code” above and compare the two before you rely on the answer.'], problems: [] };
+    return { kind: 'fail', text: 'The answer gives a different result than the code', more: ['Open “Ran code” above and compare the two before you rely on the answer.'], problems: [] };
   }
   if (runs.some((run) => run.computed !== false)) {
-    return { kind: 'pass', text: 'Worked out with code', more: ['The code above was run before the answer was given. Look it over if a lot depends on it.'], problems: [] };
+    const more = [
+      corrected && 'At first the answer gave a different result than the code, so the model wrote it again.',
+      'The code above was run before the answer was given. Look it over if a lot depends on it.',
+    ];
+    return { kind: 'pass', text: 'Worked out with code', more: more.filter(Boolean), problems: [] };
   }
   const more = runs.length ? ['The code above only prints an answer the model already had, so it proves nothing.'] : [];
   return { kind: 'none', text: 'Not checked. Verify anything important.', more, problems: [] };
