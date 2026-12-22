@@ -1,6 +1,6 @@
 // Running small pieces of JavaScript for the model, so that sums and counts are worked out, not guessed.
 
-import { computes } from './code-check.js';
+import { computes, provesSomething } from './code-check.js';
 import { loadParser } from './pages.js';
 import { newId } from './text.js';
 
@@ -84,7 +84,7 @@ export class Runner {
     try {
       const result = await this.#send(prepared.runnable, signal);
       const output = result.output || (result.ok ? '(The code ran but printed nothing. Print the result with console.log.)' : '');
-      return { ok: result.ok, output, ms: Math.round(result.ms), computed: prepared.computed };
+      return { ok: result.ok, output, ms: Math.round(result.ms), computed: prepared.computed && provesSomething(result.output) };
     } catch (error) {
       signal?.throwIfAborted();
       this.#close();

@@ -1,6 +1,6 @@
 // The screen for choosing where the model runs.
 
-import { h, icon } from './dom.js';
+import { explain, h, icon } from './dom.js';
 import { EngineError, OLLAMA_URL, cleanUrl, createEngine } from './engines.js';
 import { count, formatSize } from './text.js';
 
@@ -33,7 +33,7 @@ export class Setup {
   #place = 'ollama';
   #timer = null;
   #installed = null; // null: not known yet, false: no answer, otherwise the list of models
-  #problem = '';
+  #problem = null; // { message, detail }
   #pull = null;
   #outdated = false;
 
@@ -77,7 +77,7 @@ export class Setup {
     clearTimeout(this.#timer);
     if (kind === 'ollama') {
       this.#installed = null;
-      this.#problem = '';
+      this.#problem = null;
       this.#drawLocal();
       this.#look();
     } else if (kind === 'openrouter') {
@@ -97,7 +97,7 @@ export class Setup {
     try {
       installed = await engine.models(AbortSignal.timeout(8000));
     } catch (error) {
-      this.#problem = error instanceof EngineError && error.kind === 'failed' ? error.message : '';
+      this.#problem = error instanceof EngineError && error.kind === 'failed' ? error : null;
     }
     if (!this.isOpen || this.#place !== 'ollama' || engine.url !== this.#ollama().url) return;
     const same = JSON.stringify(installed) === JSON.stringify(this.#installed);
@@ -126,12 +126,12 @@ export class Setup {
         h('ol.steps', null,
           h('li', null, 'Install Ollama from ', outside('https://ollama.com/download', 'ollama.com/download'), '.'),
           h('li', null, 'Open it. This page notices by itself.')),
-        h('p.state', { role: 'status' }, this.#problem || 'Ollama is not answering yet. Looking again every few seconds…'),
+        h('p.state', { role: 'status' }, this.#problem?.message || 'Ollama is not answering yet. Looking again every few seconds…'),
         this.#addressForm());
     } else {
       const chat = this.#installed.filter((model) => !model.remote);
       parts.push(h('p.state.good', { role: 'status' }, icon('ticks'), `Ollama is running${chat.length ? ` and has ${count(chat.length, 'model')}` : '. Now download a model'}.`));
-      if (this.#problem) parts.push(h('p.problem', { role: 'alert' }, this.#problem));
+      if (this.#problem) parts.push(h('div.error', { role: 'alert' }, explain(this.#problem)));
       if (this.#installed.length) {
         parts.push(h('h2', null, 'Ready to use'), h('ul.models', null, this.#installed.map((model) => h('li', null,
           h('div', null, h('strong', null, model.name), h('small', null, model.remote ? 'Runs on Ollama’s computers, not on yours' : formatSize(model.size))),
@@ -191,7 +191,7 @@ export class Setup {
     if (this.#pull) return;
     const controller = new AbortController();
     this.#pull = { name, controller };
-    this.#problem = '';
+    this.#problem = null;
     if (document.activeElement !== document.body) document.activeElement?.blur();
     this.#drawLocal();
     let shown = 0;
@@ -208,7 +208,7 @@ export class Setup {
       await this.#use(name.includes(':') ? name : `${name}:latest`);
     } catch (error) {
       this.#pull = null;
-      this.#problem = controller.signal.aborted ? 'The download was stopped. Starting it again carries on from where it was.' : error.message;
+      this.#problem = controller.signal.aborted ? { message: 'The download was stopped. Starting it again carries on from where it was.' } : error;
       this.#installed ||= [];
       this.#drawLocal();
       this.#look();
@@ -221,7 +221,7 @@ export class Setup {
       const models = await engine.models(AbortSignal.timeout(15000));
       this.onDone({ kind: 'ollama', url: this.address }, id, engine, models);
     } catch (error) {
-      this.#problem = error instanceof EngineError ? error.message : 'Ollama stopped answering.';
+      this.#problem = error instanceof EngineError ? error : { message: 'Ollama stopped answering.' };
       this.#drawLocal();
     }
   }
@@ -263,7 +263,7 @@ export class Setup {
 
   /** `read()` returns the connection to try, or throws when something is missing. */
   #form(fields, read) {
-    const problem = h('p.problem', { role: 'alert', hidden: true });
+    const problem = h('div.error', { role: 'alert', hidden: true });
     const button = h('button.button.primary', { type: 'submit' }, 'Connect');
     return h('form.fields', {
       onsubmit: async (event) => {
@@ -280,7 +280,7 @@ export class Setup {
           if (!models.length) throw new EngineError('failed', 'The server answered, but it has no model to use.');
           this.onDone(connection, null, engine, models);
         } catch (error) {
-          problem.textContent = error instanceof EngineError ? error.message : 'The server took too long to answer. Try again.';
+          problem.replaceChildren(...explain(error instanceof EngineError ? error : { message: 'The server took too long to answer. Try again.' }).filter(Boolean));
           problem.hidden = false;
         }
         button.disabled = false;

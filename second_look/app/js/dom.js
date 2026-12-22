@@ -14,6 +14,14 @@ export function h(name, props, ...children) {
   return element;
 }
 
+/** What went wrong, for a box with the class "error". The server's own words can be folded out. */
+export function explain({ message, detail }) {
+  return [
+    h('p', null, message),
+    detail && detail !== message && h('details', null, h('summary', null, 'What the server said'), h('pre', null, detail)),
+  ];
+}
+
 const ICONS = {
   menu: 'M4 7h16M4 12h16M4 17h16',
   plus: 'M12 5v14M5 12h14',

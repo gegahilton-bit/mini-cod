@@ -1,6 +1,7 @@
 // Producing one answer: the model writes, runs code when it helps, and any web page it makes
 // is opened and tried. If the page has problems, the model gets to fix them.
 
+import { contradicts } from './code-check.js';
 import { fitMessages } from './context.js';
 import { EngineError } from './engines.js';
 import { fenceLoosePage, findPage, replaceFence } from './pages.js';
@@ -24,7 +25,7 @@ export function systemPrompt({ tools, instructions = '', now = new Date() }) {
 
 /** An empty reply, ready to be filled in. `parts` holds thinking, text and code runs in order. */
 export function newReply(model) {
-  return { id: newId(), role: 'assistant', model: model.name, parts: [], status: 'running', activity: 'waiting', check: null, note: '', error: null, dropped: 0, seconds: 0 };
+  return { id: newId(), role: 'assistant', model: model.name, parts: [], status: 'running', activity: 'waiting', check: null, mismatch: false, note: '', error: null, dropped: 0, seconds: 0 };
 }
 
 export function textOf(message) {
@@ -59,6 +60,8 @@ export async function answer({ engine, model, think, history, instructions, cont
     reply.dropped = fit.dropped;
     const talk = { engine, model, think, context, room: fit.room, signal, onChange };
     await write(reply, { ...talk, messages: fit.messages, tools, run });
+    const runs = reply.parts.filter((part) => part.type === 'code' && part.ok && part.computed);
+    reply.mismatch = contradicts(runs.map((part) => part.output), textOf(reply), fit.messages.at(-1).text);
     if (test) await checkPage(reply, { ...talk, request: usable.at(-1), test });
     reply.status = 'done';
   } catch (error) {

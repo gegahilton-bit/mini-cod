@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as acorn from '../app/vendor/acorn.js';
 import { answer, newReply, systemPrompt, textOf } from '../app/js/assistant.js';
-import { showsResult } from '../app/js/code-check.js';
+import { contradicts, provesSomething } from '../app/js/code-check.js';
 import { fitMessages } from '../app/js/context.js';
 import { EngineError } from '../app/js/engines.js';
 import { codeFrom, prepareCode } from '../app/js/runner.js';
@@ -347,10 +347,20 @@ test('code that only prints a finished answer is told apart from real work', () 
   ]) assert.equal(computed(code), true, code);
 });
 
-test('the answer is compared with what the code printed', () => {
-  for (const [output, text] of [
+test('an answer that says something else than the code is found', () => {
+  for (const [output, text, question = 'How much is it?'] of [
+    ['32.256', 'That is £28.80 each.'],
+    ['859', 'The number is 3543.'],
+    ['442450701', 'The answer is 442,252,701.'],
+    ['5400', 'It takes about 5 hours.'],
+    ['95.2', 'About 100.'],
+    ['[120,345]', 'They are 121 and 346.'],
+    ['0.125', 'The chance is 1/6.'],
+  ]) assert.equal(contradicts([output], text, question), true, `${output} | ${text}`);
+  for (const [output, text, question = 'How much is it?'] of [
     ['32.256000000000004', 'That is £32.26 each.'],
     ['32.256', 'Rund 32,26 € pro Person.'],
+    ['32.3', 'That is 32.26.'],
     ['1234567', 'It comes to 1,234,567.'],
     ['1234567', 'About 1.2 million.'],
     ['1234567.891', 'Genau 1 234 567,89.'],
@@ -360,16 +370,29 @@ test('the answer is compared with what the code printed', () => {
     ['5002', 'About 5,000.'],
     ['442450701', '48213 × 9177 = 442,450,701'],
     ['Total: 45\nSteps: 12', 'The total is 45.'],
-    ['6', 'There are six of them.'],
-    ['Sunday', 'It was a Sunday.'],
-    ['true', 'Yes, it is.'],
-  ]) assert.equal(showsResult(output, text), true, `${output} | ${text}`);
-  for (const [output, text] of [
-    ['32.256', 'That is £28.80 each.'],
-    ['859', 'The number is 3543.'],
-    ['442450701', 'The answer is 442,252,701.'],
-    ['5400', 'It takes about 5 hours.'],
-    ['95.2', 'About 100.'],
-    ['1969', 'I am not sure.'],
-  ]) assert.equal(showsResult(output, text), false, `${output} | ${text}`);
+    ['120 345', 'They are 120 and 345.'],
+    ['[120,345]', 'They are 120 and 345.'],
+    ['0.16666666666666666', 'The chance is 1/6.'],
+    ['0.1667', 'The chance is $\\frac{1}{6}$.'],
+    ['6', 'There are six of them, or 2 for each of the 3.'],
+    ['Sunday', 'It was a Sunday, 14 days before the 3rd.'],
+    ['7919 is prime', 'Yes, it is.'],
+    ['12', 'That makes twelve.'],
+    ['3486784401 2147483648', '3^20 is larger than 2^31.', 'Which is larger, 3^20 or 2^31?'],
+    ['3486784401', '1. Both were worked out.\n2. The first one is larger.'],
+  ]) assert.equal(contradicts([output], text, question), false, `${output} | ${text}`);
+  assert.equal(contradicts([], 'It is 4711.', 'What is it?'), false, 'nothing was run');
+  assert.equal(contradicts(['17', '4711'], 'It is 17.', 'What is it?'), false, 'one of several runs');
+});
+
+test('code that printed nothing of use proves nothing', () => {
+  for (const output of ['', '\n', 'NaN', 'undefined\nNaN', 'null', '[object Object]', '-Infinity']) assert.equal(provesSomething(output), false, output);
+  for (const output of ['0', 'false', 'Sunday', 'Total: NaN of 3', '[ 1, 2 ]']) assert.equal(provesSomething(output), true, output);
+});
+
+test('a reply remembers that its answer differs from the code', async () => {
+  const reply = (said, result = {}) => ask(script([call('6 * 7')], [text(said)]), { run: async () => ({ ok: true, output: '42', ms: 1, computed: true, ...result }) });
+  assert.equal((await reply('It is 42.')).mismatch, false);
+  assert.equal((await reply('It is 45.')).mismatch, true);
+  assert.equal((await reply('It is 45.', { ok: false })).mismatch, false, 'code that failed is not compared');
 });

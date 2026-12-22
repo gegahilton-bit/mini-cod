@@ -131,7 +131,7 @@ class Ollama {
     let finished = false;
     try {
       for await (const part of readJsonLines(response)) {
-        if (part.error) throw this.#explain(200, part.error, { id: name });
+        if (part.error) throw this.#explainDownload(part.error, name);
         if (part.digest && part.total) layers.set(part.digest, { done: part.completed ?? 0, total: part.total });
         let done = 0;
         let total = 0;
@@ -174,6 +174,16 @@ class Ollama {
     }
     if (!response.ok) throw this.#explain(response.status, await errorText(response), { id: body?.model });
     return response;
+  }
+
+  #explainDownload(detail, name) {
+    if (/no space left|not enough space/i.test(detail)) {
+      return new EngineError('failed', 'The disk is full. Free some space and start the download again, or choose a smaller model.', detail);
+    }
+    if (/dial tcp|no such host|time ?out|deadline exceeded|unreachable|connection re(set|fused)/i.test(detail)) {
+      return new EngineError('failed', 'Ollama could not reach its library. Check the internet connection and start the download again.', detail);
+    }
+    return this.#explain(200, detail, { id: name });
   }
 
   #explain(status, detail, model) {

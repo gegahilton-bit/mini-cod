@@ -107,7 +107,7 @@ function change(values) {
 
 // ---------------------------------------------------------------- the connection
 
-let connecting = null;
+let connecting = new AbortController(); // The app starts as if a first try were running.
 let retryTimer = null;
 
 /** `first` is true when the app starts. Only then may the set-up screen open by itself. */

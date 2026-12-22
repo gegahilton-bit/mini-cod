@@ -12,8 +12,8 @@ test('the tag under an answer only claims what was checked', () => {
   const plain = { status: 'done', check: null };
   assert.equal(describeCheck({ ...plain, parts: [{ type: 'text', text: 'Paris.' }] }).kind, 'none');
   const ran = { type: 'code', ok: true, computed: true, output: '32.256000000000004' };
-  assert.equal(describeCheck({ ...plain, parts: [ran, { type: 'text', text: 'Each of you pays 32.26.' }] }).kind, 'pass');
-  assert.equal(describeCheck({ ...plain, parts: [ran, { type: 'text', text: 'Each of you pays 28.80.' }] }).kind, 'fail', 'the answer has to show the result');
+  assert.equal(describeCheck({ ...plain, parts: [ran] }).kind, 'pass');
+  assert.equal(describeCheck({ ...plain, parts: [ran], mismatch: true }).kind, 'fail', 'an answer that says something else than the code');
   assert.equal(describeCheck({ ...plain, parts: [{ ...ran, ok: false }] }).kind, 'none', 'code that failed proves nothing');
   const printed = describeCheck({ ...plain, parts: [{ ...ran, computed: false }] });
   assert.equal(printed.kind, 'none', 'code that only prints a finished answer proves nothing');

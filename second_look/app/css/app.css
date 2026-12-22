@@ -359,7 +359,6 @@ math { font-size: 1.08em; }
 .steps li + li { margin-top: 0.375rem; }
 .state { color: var(--muted); }
 .state.good { display: flex; align-items: center; gap: 0.5rem; color: var(--ink); font-weight: 650; }
-.problem { padding: 0.625rem 0.875rem; border-radius: 0.5rem; background: var(--fail-soft); }
 .models { border: 1px solid var(--line); border-radius: 0.625rem; background: var(--surface); padding: 0; list-style: none; }
 .models li { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.625rem 0.875rem; }
 .models li > div { min-width: 0; overflow-wrap: anywhere; }

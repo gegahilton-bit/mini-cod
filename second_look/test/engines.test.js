@@ -134,17 +134,19 @@ test('Ollama: downloads add up their parts and must finish', async () => {
     { status: 'pulling aa', digest: 'aa', total: 100, completed: 60 },
     { status: 'pulling bb', digest: 'bb', total: 20, completed: 20 },
   ];
-  const run = async (list) => {
+  const run = async (...list) => {
+    await server?.close();
     server = await fakeServer({ '/api/pull': { chunks: [jsonLines(...list)] } });
     const seen = [];
     for await (const step of createEngine({ kind: 'ollama', url: server.url }).pull('x')) seen.push([step.done, step.total]);
     return seen;
   };
-  assert.deepEqual(await run([...parts, { status: 'success' }]), [[0, 0], [0, 100], [60, 100], [80, 120], [80, 120]]);
-  await server.close();
-  await assert.rejects(run(parts), failsWith('lost', /Start it again/));
-  await server.close();
-  await assert.rejects(run([{ error: 'pull model manifest: file does not exist' }]), failsWith('no-model', /called “x”/));
+  assert.deepEqual(await run(...parts, { status: 'success' }), [[0, 0], [0, 100], [60, 100], [80, 120], [80, 120]]);
+  await assert.rejects(run(...parts), failsWith('lost', /Start it again/));
+  await assert.rejects(run({ error: 'pull model manifest: file does not exist' }), failsWith('no-model', /called “x”/));
+  // The next two are what Ollama really said without a connection and on a full disk.
+  await assert.rejects(run({ error: 'pull model manifest: Get "http://nowhere.invalid/v2/library/a/manifests/1b": dial tcp: lookup nowhere.invalid on 203.0.113.53:53: no such host' }), failsWith('failed', /Check the internet connection/));
+  await assert.rejects(run(parts[1], { error: 'write /models/blobs/sha256-b139-partial: no space left on device' }), failsWith('failed', /disk is full/));
 });
 
 test('stopping an answer ends the request without an explained error', async () => {

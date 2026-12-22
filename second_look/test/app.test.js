@@ -84,7 +84,7 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
 
   test('code counts as a check only when it proves something', async () => {
     assert.match(await (await ask('Just guess')).locator('.tag').innerText(), /Not checked/);
-    assert.match(await (await ask('Let it differ')).locator('.tag').innerText(), /The answer does not match what the code found/);
+    assert.match(await (await ask('Let it differ')).locator('.tag').innerText(), /The answer gives a different number than the code/);
     assert.deepEqual(errors, []);
   });
 

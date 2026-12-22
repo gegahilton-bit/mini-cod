@@ -95,15 +95,20 @@ export function isStuck(text) {
 /** A cautious guess at how many tokens a text takes. It leans high, so requests fit. */
 export function estimateTokens(text) {
   let tokens = 0;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code > 127) tokens += 0.9;
-    else if (code >= 48 && code <= 57) tokens += 1;
-    else if ((code >= 97 && code <= 122) || (code >= 65 && code <= 90)) tokens += 0.24;
-    else if (code === 32) tokens += 0.05;
-    else tokens += 0.6;
-  }
+  for (let i = 0; i < text.length; i++) tokens += weight(text.charCodeAt(i), text.charCodeAt(i - 1), text.charCodeAt(i + 1));
   return Math.ceil(tokens);
+}
+
+const isDigit = (code) => code >= 48 && code <= 57;
+
+/** Fitted to the tokenizers of Qwen 3.5, gpt-oss and Llama 3. */
+function weight(code, before, after) {
+  if ((code >= 97 && code <= 122) || (code >= 65 && code <= 90)) return 0.25;
+  if (isDigit(code)) return 1;
+  if (code < 128) return isDigit(before) || isDigit(after) ? 1 : code === 32 ? 0.05 : 0.7;
+  if (code >= 0xd800 && code <= 0xdfff) return 1.4; // Half of an emoji.
+  if (code >= 0x370 && code < 0x1e00) return 0.5; // Greek, Cyrillic, Arabic, Hindi, Thai and others.
+  return code >= 0x2e80 ? 0.8 : 1; // Chinese, Japanese and Korean, or letters with accents and symbols.
 }
 
 /**

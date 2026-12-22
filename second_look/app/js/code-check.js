@@ -43,26 +43,49 @@ function isText(node) {
   return node.type === 'BinaryExpression' && node.operator === '+' && (isText(node.left) || isText(node.right));
 }
 
+/** False for output that settles nothing, such as an empty one or NaN. */
+export function provesSomething(output) {
+  return !/^(\s|NaN|undefined|null|-?Infinity|\[object \w+\])*$/.test(output);
+}
+
 /**
- * False when the code printed a number and the answer gives other ones instead. Rounded numbers,
- * percentages and "1.2 million" count as the same. Words and small numbers can be said in many ways,
- * so they are not compared.
+ * True when the answer gives other numbers than the code that was run for it. Rounded numbers, fractions,
+ * percentages and "1.2 million" count as the same, and numbers repeated from the question do not count.
+ * Single digits are often written as words, so when the code printed nothing longer, nothing is compared.
  */
-export function showsResult(output, answer) {
-  const printed = digitsIn(output).filter((digits) => digits.length > 1);
-  if (!printed.length) return true;
-  const shown = digitsIn(answer);
-  return printed.some((exact) => shown.some((given) => exact === given || isRounded(exact, given)));
+export function contradicts(outputs, answer, question) {
+  const output = outputs.join('\n');
+  if (!numbers(output).some((digits) => digits.length > 1)) return false;
+  const text = answer.replace(/^\s*\d+[.)]\s/gm, ''); // The numbers of a list.
+  if (shareNumber(text, output)) return false;
+  const known = [...numbers(question), ...pieces(question)];
+  return numbers(text).some((given) => !known.includes(given));
+}
+
+function shareNumber(one, other) {
+  const [these, those] = [one, other].map((text) => [...numbers(text), ...fractions(text)]);
+  if (these.some((a) => those.some((b) => isSame(a, b)))) return true;
+  const parts = pieces(other); // "120,345" may also be two numbers.
+  return pieces(one).some((piece) => parts.includes(piece));
 }
 
 /** The digits that matter in every number of a text: "1,250.00" and "0.0125" both give "125". */
-function digitsIn(text) {
-  const numbers = text.match(/\d{1,3}(?:[.,'’\s]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)?/g) ?? [];
-  return numbers.map((number) => number.replace(/\D/g, '').replace(/^0+|0+$/g, '')).filter(Boolean);
+const numbers = (text) => digitsOf(text.match(/\d{1,3}(?:[.,'’\s]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)?/g));
+const pieces = (text) => digitsOf(text.match(/\d+(?:\.\d+)?/g));
+
+/** "1/8" and "\\frac{1}{8}" as the digits of 0.125. */
+function fractions(text) {
+  const found = [...text.matchAll(/(\d+)\s*\/\s*(\d+)|frac\{(\d+)\}\{(\d+)\}/g)];
+  return digitsOf(found.map(([, a, b, c, d]) => String((a ?? c) / (b ?? d))));
 }
 
-function isRounded(exact, given) {
-  const near = 0.50001 * 10 ** -Math.max(2, given.length);
-  const [a, b] = [Number(`0.${exact}`), Number(`0.${given}`)];
-  return Math.abs(a - b) <= near || Math.abs(a - b * 10) <= near; // The second is for 99.96, which becomes 100.
+function digitsOf(found) {
+  return (found ?? []).map((number) => number.replace(/\D/g, '').replace(/^0+|0+$/g, '')).filter(Boolean);
+}
+
+/** The same digits, or the same after rounding one of the two. */
+function isSame(one, other) {
+  const near = 0.50001 * 10 ** -Math.max(2, Math.min(one.length, other.length));
+  const [a, b] = [Number(`0.${one}`), Number(`0.${other}`)];
+  return [a - b, a - b * 10, a * 10 - b].some((difference) => Math.abs(difference) <= near); // 99.96 may become 100.
 }

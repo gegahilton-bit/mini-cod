@@ -3,7 +3,7 @@
 import { textOf } from './assistant.js';
 import { describeCheck } from './check.js';
 import { showCode } from './code-block.js';
-import { copyText, h, icon, iconButton } from './dom.js';
+import { copyText, explain, h, icon, iconButton } from './dom.js';
 import { MarkdownView } from './markdown.js';
 import { findPage } from './pages.js';
 import { count, formatDuration, formatSize } from './text.js';
@@ -251,8 +251,7 @@ export class ReplyView {
 
   #errorBox({ kind, message, detail }) {
     const [label, action] = NEXT_STEP[kind] ?? [];
-    return h('div.error', { role: 'alert' }, h('p', null, message),
-      detail && detail !== message && h('details', null, h('summary', null, 'What the server said'), h('pre', null, detail)),
+    return h('div.error', { role: 'alert' }, explain({ message, detail }),
       h('div.row', null,
         label && h('button.button.primary', { type: 'button', onclick: () => this.actions[action]() }, label),
         h('button.button', { type: 'button', onclick: () => this.actions.retry(this.message) }, 'Try again')));

@@ -1,6 +1,5 @@
 // The line under an answer that says what was checked, and what was not.
 
-import { showsResult } from './code-check.js';
 import { describeTried } from './pages.js';
 import { count } from './text.js';
 
@@ -10,20 +9,15 @@ const RUNS = 'This shows that the page runs, not that it does everything you ask
  * Returns { kind, text, more, problems } or null when there is nothing to say.
  * `kind` is 'pass', 'fail', 'partly' or 'none'. `more` has the details, one line each.
  */
-export function describeCheck({ status, check, parts }) {
+export function describeCheck({ status, check, mismatch, parts }) {
   if (check) return describePage(check);
   if (status !== 'done') return null;
-  return describeRuns(parts.filter((part) => part.type === 'code' && part.ok), parts);
-}
-
-function describeRuns(runs, parts) {
-  const answer = parts.filter((part) => part.type === 'text').map((part) => part.text).join('\n');
-  const real = runs.filter((run) => run.computed !== false);
-  if (real.some((run) => showsResult(run.output, answer))) {
-    return { kind: 'pass', text: 'Worked out with code', more: ['The code above was run and its result is in the answer. Look the code over if a lot depends on it.'], problems: [] };
+  const runs = parts.filter((part) => part.type === 'code' && part.ok);
+  if (mismatch) {
+    return { kind: 'fail', text: 'The answer gives a different number than the code', more: ['Open “Ran code” above and compare the two before you rely on the answer.'], problems: [] };
   }
-  if (real.length) {
-    return { kind: 'fail', text: 'The answer does not match what the code found', more: ['Open “Ran code” above and compare the two before you rely on the answer.'], problems: [] };
+  if (runs.some((run) => run.computed !== false)) {
+    return { kind: 'pass', text: 'Worked out with code', more: ['The code above was run before the answer was given. Look it over if a lot depends on it.'], problems: [] };
   }
   const more = runs.length ? ['The code above only prints an answer the model already had, so it proves nothing.'] : [];
   return { kind: 'none', text: 'Not checked. Verify anything important.', more, problems: [] };

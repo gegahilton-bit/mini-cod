@@ -95,3 +95,17 @@ test('small helpers', () => {
   const ids = Array.from({ length: 500 }, newId);
   assert.equal(new Set(ids).size, 500);
 });
+
+test('the guess at the number of tokens is close, and rather too high than too low', () => {
+  const numbers = Array.from({ length: 220 }, (_, i) => (i * 7919 % 100000) / 100).join(', ');
+  for (const [text, real] of [ // Counted with Qwen 3.5.
+    ['Die Impfung zeigt dem Körper einen harmlosen Teil des Erregers. Das Immunsystem bildet daraufhin Antikörper und Gedächtniszellen, die bei einer späteren Ansteckung sofort reagieren. Geschwindigkeitsbegrenzungen auf Bundesstraßen gelten übrigens auch für Lastkraftwagen und Omnibusse. '.repeat(5), 345],
+    ['疫苗会向身体展示病原体中一个无害的部分。免疫系统随后产生抗体和记忆细胞，在以后感染时可以立即作出反应。今天的天气很好，我们一起去公园散步，然后在小餐馆里吃午饭。'.repeat(8), 346],
+    ['Вакцина показывает организму безвредную часть возбудителя. Иммунная система вырабатывает антитела и клетки памяти, которые сразу реагируют при последующем заражении. '.repeat(8), 331],
+    ['😀🎉👩‍💻🚀❤️👍🏽🌍🍕 '.repeat(30), 850],
+    [numbers, 1714],
+  ]) {
+    const guess = estimateTokens(text) / real;
+    assert.ok(guess > 0.95 && guess < 1.9, `${text.slice(0, 30)}: ${guess.toFixed(2)} of the real number`);
+  }
+});
