@@ -37,6 +37,7 @@ const heading = find('chat-title');
 const view = new ChatView(find('scroller'), find('jump'), {
   ask: (text) => send({ text, files: [], images: [] }),
   edit: editMessage,
+  editEnded: () => { if (outdated) reload(outdated); },
   retry: retryReply,
   fix: (problems) => send({ text: askForFix(problems), files: [], images: [] }),
   openPage: (message, html) => panel.open(message.id, html),
@@ -204,15 +205,21 @@ async function route() {
   let next = null;
   if (id) {
     next = running.get(id)?.chat ?? (await store.get(id).catch(() => undefined));
+    if (next) await settle(next);
     if (location.hash.slice(1) !== id) return; // Another chat was chosen in the meantime.
     if (!next) {
       history.replaceState(null, '', ' ');
       toast('That chat is no longer here.');
-    } else {
-      await settle(next);
     }
   }
   showChat(next ?? null);
+}
+
+/** Goes to the first screen, and at once, so that a message sent now cannot end up in the chat that was open. */
+function leaveChat({ forGood = false } = {}) {
+  if (forGood) history.replaceState(null, '', ' ');
+  else history.pushState(null, '', ' ');
+  showChat(null);
 }
 
 /** A reply that was being written when its page went away is marked as stopped. */
@@ -250,14 +257,17 @@ function showState() {
 
 function newChat() {
   sidebar.close();
-  if (location.hash) location.hash = '';
+  if (chat || location.hash) leaveChat();
   else if (setup.isOpen && engine) closeSetup();
   else focusComposer();
 }
 
 function focusComposer() {
   // On a phone this would bring up the keyboard and cover half of the chat.
-  if (!matchMedia('(pointer: coarse)').matches && !setup.isOpen) composer.focus();
+  if (matchMedia('(pointer: coarse)').matches || setup.isOpen) return;
+  const now = document.activeElement;
+  if (now?.matches('input, textarea') && now.offsetParent) return; // Someone is typing there.
+  composer.focus();
 }
 
 let warned = false;
@@ -275,11 +285,13 @@ async function save(target) {
 }
 
 async function renameChat(id, title) {
+  heads = heads.map((head) => (head.id === id ? { ...head, title } : head));
+  if (chat?.id === id) chat.title = title;
+  showState(); // Before it is saved, or the old title would come back for a moment.
   const target = running.get(id)?.chat ?? (chat?.id === id ? chat : await store.get(id));
   if (!target) return;
   target.title = title;
   await save(target);
-  showState();
 }
 
 async function removeChat(id) {
@@ -290,7 +302,7 @@ async function removeChat(id) {
   await store.remove(id);
   heads = heads.filter((head) => head.id !== id);
   tabs.postMessage({ changed: id });
-  if (chat?.id === id) location.hash = '';
+  if (chat?.id === id) leaveChat({ forGood: true });
   else showState();
   if (target) {
     toast(`“${target.title}” was deleted.`, {
@@ -311,7 +323,7 @@ async function clearChats() {
   await store.clear();
   heads = [];
   tabs.postMessage({ changed: 'all' });
-  if (chat) location.hash = '';
+  if (chat) leaveChat({ forGood: true });
   else showState();
   toast('All chats were deleted.');
 }
@@ -321,6 +333,7 @@ async function clearChats() {
 /** Returns false when the message cannot be sent, so that it stays in the box. */
 function send({ text, files, images }) {
   if (!canAnswer()) return false;
+  closeUndo(); // It would take this message away as well.
   if (!chat) {
     const now = Date.now();
     chat = { id: newId(), title: makeTitle(text || files[0]?.name || 'Picture'), created: now, updated: now, messages: [] };
@@ -355,8 +368,11 @@ function retryReply(reply) {
   if (canAnswer()) replaceFrom(chat.messages.indexOf(reply), []);
 }
 
+let closeUndo = () => {};
+
 /** Puts `messages` in place of everything from `at` on, and asks the model to answer. */
 function replaceFrom(at, messages) {
+  closeUndo();
   const target = chat;
   const before = target.messages;
   target.messages = [...before.slice(0, at), ...messages];
@@ -364,7 +380,7 @@ function replaceFrom(at, messages) {
   view.show(target);
   respond();
   if (!before.slice(at).some((message) => message.role === 'assistant' && textOf(message))) return;
-  toast('The old answer was replaced.', {
+  closeUndo = toast('The old answer was replaced.', {
     label: 'Undo',
     async run() {
       const task = running.get(target.id);
@@ -437,6 +453,7 @@ async function isLocked(id) {
 }
 
 const awaited = new Set();
+let outdated = null;
 
 /** The lock comes free when the other tab has finished, or when it was closed. */
 async function awaitOther(id) {
@@ -447,15 +464,17 @@ async function awaitOther(id) {
   await reload(id);
 }
 
-/** Shows the open chat again after another tab has changed it. */
+/** Shows the open chat again after another tab has changed it, or as soon as nothing is being edited in it. */
 async function reload(id) {
   const isFree = () => chat?.id === id && !running.has(id) && !view.editing;
+  if (chat?.id === id && view.editing) outdated = id;
   if (!isFree()) return;
+  outdated = null;
   const latest = await store.get(id).catch(() => undefined);
   if (latest) await settle(latest);
   if (!isFree()) return;
   if (!latest) {
-    location.hash = '';
+    leaveChat({ forGood: true });
     return;
   }
   chat = latest;

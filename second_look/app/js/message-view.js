@@ -57,6 +57,7 @@ export class QuestionView {
       this.editing = false;
       this.show();
       this.root.querySelector('.icon-edit').parentElement.focus();
+      this.actions.editEnded();
     };
     box.addEventListener('input', fit);
     box.addEventListener('keydown', (event) => {
