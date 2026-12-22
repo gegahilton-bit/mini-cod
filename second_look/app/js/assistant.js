@@ -7,13 +7,15 @@ import { fitMessages } from './context.js';
 import { EngineError } from './engines.js';
 import { fenceLoosePage, findPage, replaceFence } from './pages.js';
 import { chatPatiently, sleep } from './patience.js';
+import { askForRepair, isBetter, readRepair, withLosses, wordsOf } from './repair.js';
 import { TOOL, codeFrom } from './runner.js';
 import { estimateTokens, isStuck, newId } from './text.js';
 
 const MOST_RUNS = 6;
 const MOST_ROUNDS = 10; // Including calls that could not be used, such as one for a tool that does not exist.
 const NO_MORE = 'No more code can be run. Answer with what is known.';
-const MOST_REPAIRS = 2;
+const MOST_REPAIRS = 3;
+const LEAST_ROOM = 800; // Tokens. Changed lines and a few words about them rarely need more.
 const TOOL_COST = 320; // Tokens for the description of the tool, measured with Qwen 3.5.
 const PASSED_ON = ['limit', 'rush', 'busy', 'unreachable']; // Problems that another model does not have.
 
@@ -89,20 +91,26 @@ export async function answer({ engine, model, think, history, instructions, cont
       }
     };
 
-    await persist(async (current) => {
-      const tools = run && current.model.tools ? [TOOL] : [];
-      const { messages, room, dropped } = fitMessages({
-        system: systemPrompt({ tools: tools.length > 0, instructions }),
-        history: usable.map((message) => toModel(message, current.model)),
-        context: current.context,
-        extra: tools.length ? TOOL_COST : 0,
-      });
-      Object.assign(reply, { parts: [], model: current.model.name, dropped });
-      await write(reply, { ...current, messages, room, tools, run });
-    }, 'answer');
-    const runs = reply.parts.filter((part) => part.type === 'code' && part.ok && part.computed);
-    reply.mismatch = contradicts(runs.map((part) => part.output), textOf(reply), toModel(usable.at(-1), model).text);
-    if (test) await checkPage(reply, { request: usable.at(-1), test, persist, signal, onChange });
+    const asked = usable.at(-1);
+    if (asked.fix?.html && test) {
+      const request = usable.findLast((message) => message.role === 'user' && !message.fix) ?? asked;
+      await fixPage(reply, asked.fix, { request, test, persist, signal, onChange });
+    } else {
+      await persist(async (current) => {
+        const tools = run && current.model.tools ? [TOOL] : [];
+        const { messages, room, dropped } = fitMessages({
+          system: systemPrompt({ tools: tools.length > 0, instructions }),
+          history: usable.map((message) => toModel(message, current.model)),
+          context: current.context,
+          extra: tools.length ? TOOL_COST : 0,
+        });
+        Object.assign(reply, { parts: [], model: current.model.name, dropped });
+        await write(reply, { ...current, messages, room, tools, run });
+      }, 'answer');
+      const runs = reply.parts.filter((part) => part.type === 'code' && part.ok && part.computed);
+      reply.mismatch = contradicts(runs.map((part) => part.output), textOf(reply), toModel(asked, model).text);
+      if (test) await checkPage(reply, { request: asked, test, persist, signal, onChange });
+    }
     reply.status = 'done';
   } catch (error) {
     if (reply.check?.state === 'testing') reply.check.state = 'untested';
@@ -246,112 +254,121 @@ async function runCall(call, { results, reply, run, signal, onChange }) {
 
 // ---------------------------------------------------------------- checking
 
-async function checkPage(reply, { request, test, persist, signal, onChange }) {
+/** Tries out the page in an answer, if there is one, and puts a repaired version in its place. */
+async function checkPage(reply, options) {
   for (const part of reply.parts) if (part.type === 'text') part.text = fenceLoosePage(part.text);
   const part = reply.parts.findLast((item) => item.type === 'text' && findPage(item.text));
   if (!part) return;
   const page = findPage(part.text);
+  const { html } = await improve(reply, page.html, options);
+  if (html === page.html) return;
+  part.text = page.joined
+    ? `${part.text}\n\n**Corrected version, in one file:**\n\n${replaceFence('', { start: 0, end: 0 }, html)}`
+    : replaceFence(part.text, page.fence, html);
+}
+
+/** Has a page fixed that is there already. The answer is the new version, with what the model said about it. */
+async function fixPage(reply, { html, problems }, options) {
+  try {
+    const { html: better, words } = await improve(reply, html, { ...options, wanted: problems });
+    if (better === html) reply.note = 'unfixed';
+    else reply.parts.push({ type: 'text', text: [words, replaceFence('', { start: 0, end: 0 }, better)].filter(Boolean).join('\n\n') });
+  } catch (error) {
+    reply.check = null; // There is no new page that it could be about.
+    throw error;
+  }
+}
+
+/**
+ * Tries out a page and has it repaired until nothing is wrong with it, or enough was tried.
+ * `wanted` has the problems that the user wants to be rid of. Returns the best version and the model's words about it.
+ */
+async function improve(reply, html, { request, wanted = [], test, persist, signal, onChange }) {
   const check = { state: 'testing', problems: [], fixed: [], tried: null, outside: [], unsure: false };
   reply.check = check;
   reply.activity = 'testing';
   onChange();
 
-  let best = { html: page.html, report: await test(page.html, signal) };
+  const accused = new Set(); // Buttons that did nothing.
+  const judge = async (page) => {
+    const report = withLosses(await test(page, signal), accused);
+    const isWanted = (note) => wanted.some(({ text }) => text === note); // Then it is more than a remark.
+    const [minded, notes] = [true, false].map((wish) => (report.notes ?? []).filter((note) => isWanted(note) === wish));
+    return { ...report, notes, problems: [...report.problems, ...minded.map((text) => ({ kind: 'note', text }))] };
+  };
+  let best = { html, report: await judge(html) };
+  // What someone ran into does not have to happen again in the test.
+  const unseen = wanted.filter(({ text }) => !best.report.problems.some((problem) => problem.text === text));
+  best.report.problems.push(...unseen);
   const first = best.report.problems;
   const settle = (state) => {
     const { problems, notes, tried, outside, unsure } = best.report;
-    Object.assign(check, { state, problems, notes, tried, outside, unsure });
-    check.fixed = best.html === page.html ? [] : first.filter((old) => !problems.some((left) => left.text === old.text));
+    check.fixed = best.html === html ? [] : first.filter((old) => !unseen.includes(old) && !problems.some((left) => left.text === old.text));
+    Object.assign(check, { problems, notes, tried, outside, unsure, state: state ?? (problems.length ? 'failed' : check.fixed.length ? 'fixed' : 'passed') });
   };
   settle(first.length ? 'fixing' : 'passed');
 
-  let failed = null;
+  const words = [];
+  let tried = null;
   try {
-    for (let round = 0; best.report.problems.length && round < MOST_REPAIRS; round++) {
+    for (let round = 1; best.report.problems.length && round <= MOST_REPAIRS; round++) {
+      best.report.idle?.forEach((name) => accused.add(name));
+      Object.assign(check, { round, progress: 0 });
       reply.activity = 'fixing';
-      check.progress = 0;
       onChange();
-      const html = await persist((talk) => repair(best, { ...talk, request, check, failed }), 'repair');
+      const answered = await persist((talk) => repair(best, { ...talk, request, check, tried, last: round === MOST_REPAIRS }), 'repair');
       if (check.tooBig) break;
-      if (!html || html === best.html) continue;
+      const repaired = readRepair(answered, best.html);
+      tried = { answer: answered, lost: repaired.lost, problems: [] };
+      if (!repaired.html) continue;
       reply.activity = 'testing';
       onChange();
-      const next = { html, report: await test(html, signal) };
-      if (isBetter(next.report, best.report)) best = next;
-      else failed = next.report;
+      const next = { html: repaired.html, report: await judge(repaired.html) };
+      if (isBetter(next.report, best.report)) {
+        best = next;
+        tried = null;
+        words.push(wordsOf(answered));
+      } else {
+        tried.problems = next.report.problems;
+      }
       settle('fixing');
       onChange();
     }
   } catch (error) {
-    // The answer is already there, so a repair that is stopped or fails must not spoil it.
+    if (wanted.length && best.html === html) throw error; // The repair was all that was asked for.
+    // Otherwise the answer is already there, so a repair that is stopped or fails must not spoil it.
     if (!signal?.aborted) check.repairError = error.message;
     else check.repairStopped = true;
   }
   delete check.progress;
-  settle(best.report.problems.length ? 'failed' : best.html === page.html ? 'passed' : 'fixed');
-  if (best.html !== page.html) {
-    part.text = page.joined
-      ? `${part.text}\n\n**Corrected version, in one file:**\n\n${replaceFence('', { start: 0, end: 0 }, best.html)}`
-      : replaceFence(part.text, page.fence, best.html);
-  }
+  delete check.round;
+  settle();
+  if (unseen.length && best.html !== html) check.unseen = true;
+  return { html: best.html, words: words.filter(Boolean).join('\n\n') };
 }
 
-const WEIGHT = { stuck: 6, blank: 6, storm: 6, deaf: 6, error: 3, idle: 2, slip: 2, missing: 1, link: 1 };
-
-/** A script that cannot be read hides every other mistake in it, so it counts for the most. */
-function severity({ problems }) {
-  return problems.reduce((sum, { kind, text }) => sum + (/^SyntaxError/.test(text) ? 12 : WEIGHT[kind] ?? 3), 0);
-}
-
-function isBetter(report, than) {
-  const difference = severity(report) - severity(than);
-  if (difference) return difference < 0;
-  return report.problems.map((problem) => problem.text).join() !== than.problems.map((problem) => problem.text).join();
-}
-
-/** Asks the model for a corrected page. Returns '' when what comes back cannot be used. */
-async function repair({ html, report }, { engine, model, think, context, request, check, failed, signal, pause, onChange }) {
-  const list = report.problems.map(({ text, line, code, hint }, index) =>
-    [`${index + 1}. ${text}${code ? `${line ? `, at line ${line}` : ''}: \`${code}\`` : ''}`, hint].filter(Boolean).join('. '));
-  const remarks = report.notes?.length > 0 && `This may be a mistake as well: ${report.notes.join(' ')}`;
-  const warning = failed && `An earlier attempt at fixing it led to this instead: ${failed.problems.map(({ text }) => text).join('; ')}`;
-  const messages = [
-    { role: 'system', text: 'You fix web pages. You reply with the whole corrected page and nothing else.' },
-    {
-      role: 'user',
-      text: [
-        `This page was made for the request: “${request.text.slice(0, 1500)}”`,
-        `It was opened in a browser and tried, and this went wrong:\n${list.join('\n')}`,
-        remarks,
-        warning,
-        replaceFence('', { start: 0, end: 0 }, html),
-        'Find what causes each problem and fix it. Keep everything else as it is. Reply with the complete page in one ```html block, from the first line to </html>, leaving nothing out.',
-      ].filter(Boolean).join('\n\n'),
-    },
-  ];
-  const used = messages.reduce((sum, { text }) => sum + estimateTokens(text) + 8, 0);
-  const room = context - used - 128;
-  if (room < estimateTokens(html) * 1.1) {
+/** Asks the model for a repair and returns its answer. The last time, it writes the whole page if there is room. */
+async function repair({ html, report }, { engine, model, think, context, request, check, tried, last, signal, pause, onChange }) {
+  const size = estimateTokens(html);
+  const ask = (whole) => {
+    const messages = askForRepair({ html, report, request: request.text, whole, tried });
+    const used = messages.reduce((sum, { text }) => sum + estimateTokens(text) + 8, 0);
+    return { whole, messages, room: context - used - 128 };
+  };
+  let wish = ask(last);
+  if (last && wish.room < size * 1.1) wish = ask(false);
+  if (wish.room < LEAST_ROOM) {
     check.tooBig = true;
     return '';
   }
   const scratch = { parts: [] };
   const turn = await listen({
-    engine, model, messages, tools: [], think, context, room, signal, pause, into: scratch,
+    engine, model, messages: wish.messages, tools: [], think, context, room: wish.room, signal, pause, into: scratch,
     onChange() {
       const written = scratch.parts.find((part) => part.type === 'text')?.text.length ?? 0;
-      check.progress = Math.min(0.99, written / html.length);
+      if (wish.whole) check.progress = Math.min(0.99, written / html.length);
       onChange();
     },
   });
-  if (turn.stuck || turn.reason === 'length') return '';
-  const page = findPage(fenceLoosePage(turn.text))?.html ?? '';
-  return isWhole(page, html) ? page : '';
-}
-
-/** Models like to shorten: "// the rest stays the same". Such a page would be worse than the broken one. */
-function isWhole(page, original) {
-  if (page.length < original.length * 0.5) return false;
-  const shortcut = /(\/\/|\/\*|<!--|#)\s*(\.\.\.|…|\(?\s*(the )?(rest|remaining|remainder|other|existing|previous)\b[^\n]*\b(code|same|unchanged|here|functions?|styles?|of the)\b)/i;
-  return !shortcut.test(page) || shortcut.test(original);
+  return turn.stuck ? '' : turn.text;
 }

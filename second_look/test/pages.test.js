@@ -270,13 +270,15 @@ test('words that get onto a page by mistake are found', () => {
   for (const word of ['constructor', '', 'nullify', 'x undefined']) nothing(slip(list, word));
   assert.match(slip(withCode('', "best.textContent = localStorage.getItem('best');"), 'null').problems[0].hint, /localStorage/);
   nothing(slip(withCode('<p>null und nichtig</p>', 'go();'), 'null'));
+  for (const text of ['{"a":null}', '{ "name": "Ann", "age": null }', '[1, null, 3]', '[null,2]']) nothing(slip(list, 'null', { text }));
+  for (const text of ['Best: null', 'Hello, null!', 'null', '']) assert.equal(slip(list, 'null', { text }).problems.length, 1, text);
 });
 
 test('a page that sends nonsense cannot break the report', () => {
   const odd = [null, 5, 'x', [], {}, { key: {}, why: 'written', labels: 7 }, { key: 1, why: '__proto__', labels: [{ toString: 1 }, null], selectors: {} }, { why: 'early', labels: ['a'], selectors: [5, '((', null] }];
   for (const value of [undefined, null, 'x', 7, {}, odd]) {
-    const { problems, notes } = findings(page, { idle: value, live: value, links: value, unknown: value, disabled: value });
-    assert.deepEqual([problems, notes.length < 2], [[], true]);
+    const { problems, notes, unused } = findings(page, { idle: value, live: value, links: value, unknown: value, late: value, disabled: value, unused: value });
+    assert.deepEqual([problems, notes.length < 2, unused], [[], true, []]);
   }
   assert.doesNotThrow(() => describe([{ type: 'handler', name: '', label: '', code: '', message: '' }], preparePage(page)));
 });
@@ -329,6 +331,36 @@ test('a forgotten variable is a mistake, a missing browser feature is not', () =
   const mistakes = ['ReferenceError: audioContext is not defined', "ReferenceError: Can't find variable: share", "ReferenceError: Cannot access 'audioContext' before initialization"];
   assert.deepEqual(errors(...mistakes), mistakes);
   assert.deepEqual(errors('ReferenceError: AudioContext is not defined', "ReferenceError: Can't find variable: webkitAudioContext", 'TypeError: navigator.share is not a function'), []);
+});
+
+test('the model is told where a name is declared, and what is not on the page', () => {
+  const code = 'let best = 0, size = 5;\nfunction setUp() {\n  const wide = 9;\n  class Ball {}\n}\nsetUp();';
+  const source = withCode('<p id="there"></p>', code);
+  const hint = (message, html = source, controls = []) => describe([{ type: 'error', name: message.split(':')[0], message, line: 5 }, ...controls], preparePage(html, { acorn })).problems.at(-1).hint;
+  assert.match(hint('ReferenceError: wide is not defined'), /^It is declared at line 7, `const wide = 9;`, but that only counts inside the function/);
+  assert.match(hint("ReferenceError: Can't find variable: Ball"), /declared at line 8, `class Ball \{\}`, but that only counts inside/);
+  for (const name of ['size', 'setUp']) assert.match(hint(`ReferenceError: ${name} is not defined`), /declared at line [56], `.+`, but this code runs before that\./);
+  for (const script of [source, source.replace('let best', 'export let best')]) {
+    const inModule = hint('ReferenceError: size is not defined', script.replace('<script>', '<script type="module">'));
+    assert.match(inModule, /declared at line 5, `.+`, but nothing outside of a module can see its names\. Leave out type="module"\./);
+  }
+  assert.match(hint('ReferenceError: width is not defined'), /^It is never declared\./);
+  assert.equal(hint('ReferenceError: width is not defined', source.replace('best = 0', 'best = ;')), '', 'it may be in the script that cannot be read');
+
+  const empty = "TypeError: Cannot read properties of null (reading 'onclick')";
+  const looked = (...rounds) => rounds.map((round) => ({ type: 'controls', idle: [], live: [], links: [], unknown: [], late: [], ...round }));
+  assert.equal(hint(empty, source, looked({ unknown: ['#go'] }, { unknown: ['#go', '#stop'] })), 'The code looks for #go and #stop, which are not on the page.');
+  assert.equal(hint(empty, source, looked({ late: ['#there'] })), 'The code looks for #there before it is on the page. Run it after the HTML.');
+  assert.deepEqual([hint(empty), hint(empty, source, looked({})), hint('TypeError: x is not a function', source, looked({ unknown: ['#go'] }))], ['', '', '']);
+});
+
+test('buttons that nobody can ever use are listed, for comparing a repair with what was there before', () => {
+  const source = withCode('<button id="next" hidden>Next</button>\n<button hidden>Two</button>', 'go();');
+  const [next, two] = [{ name: '#next', label: 'Next' }, { name: 'Two', label: 'Two' }];
+  const unused = (...rounds) => findings(source, ...rounds.map((list) => ({ unused: list }))).unused;
+  assert.deepEqual(unused([next, two]), [{ ...next, line: 3, code: '<button id="next" hidden>Next</button>' }, { ...two, line: 4, code: '<button hidden>Two</button>' }]);
+  assert.deepEqual([unused([next, two], [two]).length, unused([next], []), unused(undefined)], [1, [], []], 'it could be in another round');
+  assert.deepEqual(findings(source, { idle: [{ key: '#next', why: 'written', id: 'next', labels: ['Next'], selectors: [] }] }).idle, ['#next', 'Next']);
 });
 
 test('what the sandbox blocks is not blamed on the page', () => {

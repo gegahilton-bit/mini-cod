@@ -226,7 +226,7 @@ export class ReplyView {
       writing: 'Writing',
       running: 'Running code',
       testing: 'Opening the page and trying it out',
-      fixing: `Found ${count(check?.problems.length ?? 1, 'problem')}, fixing the page${check?.progress ? ` (${Math.round(check.progress * 100)}%)` : ''}`,
+      fixing: `Found ${count(check?.problems.length ?? 1, 'problem')}, fixing the page${check?.round > 1 ? `, attempt ${check.round}` : ''}${check?.progress ? ` (${Math.round(check.progress * 100)}%)` : ''}`,
     }[activity] ?? 'Working';
     let line = `${text}${seconds >= 3 && !elsewhere ? `, ${formatDuration(seconds)}` : ''}`;
     if (pause) {
@@ -255,6 +255,7 @@ export class ReplyView {
       add(h('p.note', null, 'The answer stopped here because it ran out of room. A larger memory size in Settings gives it more. ',
         h('button.link', { type: 'button', onclick: () => this.actions.ask('Continue from where you stopped.') }, 'Continue')));
     }
+    if (note === 'unfixed') add(h('p.note', null, 'Nothing that was tried has helped, so the page stays as it was.'));
     if (note === 'stuck') add(h('p.note', null, 'The model began repeating itself, so it was stopped.'));
     if (status === 'stopped') add(h('p.note', null, note === 'closed' ? 'This answer was cut off because the app was closed.' : 'Stopped before it was finished.'));
     if (error) add(this.#errorBox(error));
@@ -287,6 +288,6 @@ export class ReplyView {
         problems.length > 0 && h('ul', null, problems.map((problem) => h('li', null, problem.text,
           problem.line && h('span', null, ` (line ${problem.line})`), problem.code && h('code', null, problem.code)))),
         more.map((line) => h('p', null, line)),
-        problems.length > 0 && h('button.button', { type: 'button', onclick: () => this.actions.fix(problems) }, kind === 'fail' ? 'Ask for another fix' : 'Ask for a fix')));
+        problems.length > 0 && h('button.button', { type: 'button', onclick: () => this.actions.fix(this.message, problems) }, kind === 'fail' ? 'Ask for another fix' : 'Ask for a fix')));
   }
 }

@@ -20,6 +20,7 @@ ${script}
 </html>`;
 const runs = (code) => [{ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'run_javascript', arguments: { code } } }] } }];
 const fence = (code, lang = 'html') => `\`\`\`${lang}\n${code}\n\`\`\``;
+const change = (old, now) => `The button calls a function that does not exist.\n\nOLD:\n${fence(old, 'javascript')}\nNEW:\n${fence(now, 'javascript')}`;
 
 export const PAGES = {
   good: page("let n = 0;\nconst more = document.getElementById('more');\nmore.onclick = () => { more.textContent = ++n; };\naddEventListener('keydown', (event) => { document.title = event.key; });"),
@@ -27,6 +28,8 @@ export const PAGES = {
   fixed: page("let n = 0;\nmore.onclick = () => { more.textContent = ++n; };", 'Fixed'),
   hopeless: page('nothing.here();', 'Hopeless'),
   late: page('let left = 90;\nconst clock = setInterval(() => {\n  more.textContent = --left;\n  if (left > 0) return;\n  clearInterval(clock);\n  ring();\n}, 1000);', 'Timer'),
+  dead: page("more.onclick = () => { more.textContent = 'Go on'; };\nreset.onclick = () => { more.textContent = 0; };", 'Dead')
+    .replace('</button>', '</button> <button id="reset" disabled>Reset</button>'),
   boxes: page("setInterval(() => { alert('Game over'); }, 50);", 'Boxes'),
 };
 
@@ -70,10 +73,14 @@ function reply({ messages, tools }) {
   const last = messages.at(-1);
   const system = messages[0].content;
   const asked = messages.findLast((message) => message.role === 'user')?.content ?? '';
-  if (system.startsWith('You fix web pages')) return [asked.includes('Hopeless') ? fence(PAGES.hopeless) : fence(PAGES.fixed)];
+  if (system.startsWith('You find and fix mistakes')) {
+    if (asked.includes('Hopeless')) return [fence(PAGES.hopeless)]; // Small models send back a copy quite often.
+    if (asked.includes('Broken')) return [change('more.onclick = () => { count(); };', 'more.onclick = () => { more.textContent = ++n; };')];
+    return [fence(PAGES.fixed)]; // Not what was asked for, but good enough.
+  }
   if (last.role === 'tool') return [/\bdiffer\b/i.test(asked) ? 'The result is 45.' : `The result is ${last.content}.`];
   if (asked === 'Please write your answer now.') return ['']; // Asked for when the first answer was empty.
-  const word = /\b(sum|guess|differ|markdown|page|broken|hopeless|late|boxes|slow|think|untagged|fail|lost|cut|again|memory|empty|echo|picture)\b/i.exec(asked)?.[1].toLowerCase();
+  const word = /\b(sum|guess|differ|markdown|page|broken|hopeless|late|dead|boxes|slow|think|untagged|fail|lost|cut|again|memory|empty|echo|picture)\b/i.exec(asked)?.[1].toLowerCase();
   switch (word) {
     case 'sum': return tools ? runs('const a = 86.4 * 1.12 / 3;\nconsole.log(a.toFixed(2))') : ['About 32.'];
     case 'guess': return runs('console.log("Canberra");');
@@ -83,6 +90,7 @@ function reply({ messages, tools }) {
     case 'broken': return [`Here you go.\n\n${fence(PAGES.broken)}`];
     case 'hopeless': return [fence(PAGES.hopeless)];
     case 'late': return [fence(PAGES.late)];
+    case 'dead': return [fence(PAGES.dead)];
     case 'boxes': return [fence(PAGES.boxes)];
     case 'slow': return Array.from({ length: 400 }, (_, i) => `Word ${i + 1}. `);
     case 'think': return [{ message: { role: 'assistant', content: '', thinking: 'First I look at it from one side. ' } }, { message: { role: 'assistant', content: '', thinking: 'Then from the other.' } }, 'Both sides agree.'];

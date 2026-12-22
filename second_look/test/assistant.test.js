@@ -291,24 +291,63 @@ test('fixing one mistake can uncover the next', async () => {
 });
 
 test('the best version is kept when a page cannot be fixed', async () => {
-  const engine = script([text(block(page('ONE')))], [text(block(page('WORSE')))], [text(block(page('ALSO')))]);
+  const engine = script([text(block(page('ONE')))], [text(block(page('WORSE')))], [text(block(page('ALSO')))], [text(block(page('ALSO')))]);
   const reply = await ask(engine, { test: tester({ ONE: report('TypeError: a'), WORSE: report('TypeError: a', 'TypeError: b'), ALSO: report('TypeError: a') }) });
   assert.equal(reply.check.state, 'failed');
   assert.ok(textOf(reply).includes('ONE'));
   assert.deepEqual(reply.check.problems.map((problem) => problem.text), ['TypeError: a']);
   assert.deepEqual(reply.check.fixed, []);
-  assert.match(engine.requests[2].messages[1].text, /earlier attempt.*TypeError: a; TypeError: b/);
+  assert.deepEqual([reply.check.round, reply.check.progress], [undefined, undefined]);
+  assert.match(engine.requests[2].messages[1].text, /tried before.*\n\nIt did not help.*TypeError: a; TypeError: b/);
+});
+
+const change = (old, now) => `The cause is this line.\n\nOLD:\n\`\`\`js\n${old}\n\`\`\`\nNEW:\n\`\`\`js\n${now}\n\`\`\``;
+
+test('changed lines are put into the page', async () => {
+  const engine = script([text(`Before\n${block(page('one\n  BAD\nthree'))}\nAfter`)], [text(change('BAD', 'GOOD'))]);
+  const reply = await ask(engine, { test: tester({ BAD: report('TypeError: a') }) });
+  assert.equal(reply.check.state, 'fixed');
+  assert.equal(textOf(reply), `Before\n${block(page('one\n  GOOD\nthree'))}\nAfter`);
+});
+
+test('no two attempts at a repair are the same, and the last one is for the whole page', async () => {
+  const copy = text(block(page('BAD\nother')));
+  const engine = script([copy], [copy], [text(change('BED', 'GOOD'))], [text(change('other', 'BAD too'))]);
+  const states = [];
+  const onChange = () => {};
+  const reply = await ask(engine, { onChange, test: async (html) => { states.push(html); return report('TypeError: a'); } });
+  assert.equal(reply.check.state, 'failed');
+  const [, first, second, third] = engine.requests.map(({ messages }) => messages[1].text);
+  assert.match(first, /write only the lines that change/);
+  assert.doesNotMatch(first, /earlier|before/);
+  assert.match(second, /An earlier answer to this did not change anything/);
+  assert.match(third, /could not be replaced.*\n\n```\nBED\n```/);
+  assert.match(third, /write the complete corrected page/);
+  assert.equal(states.length, 2, 'a copy is not tested again');
+});
+
+test('a button that did nothing is not repaired by hiding it', async () => {
+  const dead = { ...report({ kind: 'idle', text: 'Nothing happens when “Next” is clicked' }), idle: ['#next', 'Next'], unused: [] };
+  const hidden = { ...report(), idle: [], unused: [{ name: '#menu', label: 'Menu' }, { name: '#next', label: 'Next', line: 3, code: '<button>' }] };
+  const engine = script([text(block(page('DEAD')))], [text(block(page('HIDDEN')))], [text(block(page('GOOD')))]);
+  const reply = await ask(engine, { test: tester({ DEAD: dead, HIDDEN: hidden }) });
+  assert.equal(reply.check.state, 'fixed');
+  assert.ok(textOf(reply).includes('GOOD'));
+  assert.match(engine.requests[2].messages[1].text, /1\. “Next” was there before the repair, and can never be used now, at line 3: `<button>`\. /);
+  const only = await ask(script([text(block(page('HIDDEN')))]), { test: tester({ HIDDEN: hidden }) });
+  assert.equal(only.check.state, 'passed', 'nothing is known against a button that was never seen');
 });
 
 test('shortened, cut off or missing repairs are refused', async () => {
   const bad = { test: tester({ BAD: report('TypeError: a') }) };
   const shortened = text(block(page('<script>\nfixed();\n// ... rest of the code stays the same\n</script>')));
-  const engine = script([text(block(page('BAD')))], [shortened], [text(block(page('NEW'))), end('length')]);
+  const engine = script([text(block(page('BAD')))], [shortened], [text(block(page('NEW')).slice(0, -20)), end('length')], [text('I cannot do that.')]);
   const reply = await ask(engine, bad);
   assert.equal(reply.check.state, 'failed');
   assert.ok(textOf(reply).includes('BAD'));
   assert.equal(bad.test.seen.length, 1);
-  const refused = await ask(script([text(block(page('BAD')))], [text('I cannot do that.')], [text(block('<!doctype html><p>tiny'))]), bad);
+  const tiny = text(block('<!doctype html><p>tiny'));
+  const refused = await ask(script([text(block(page('BAD')))], [tiny], [tiny], [tiny]), bad);
   assert.equal(refused.check.state, 'failed');
 });
 
@@ -339,10 +378,57 @@ test('a repair that is stopped or fails does not spoil the answer', async () => 
   assert.deepEqual([reply.status, reply.check.state, reply.check.repairError], ['done', 'failed', 'Used up']);
 });
 
-test('a page too big to rewrite is reported, not cut short', async () => {
-  const engine = script([text(block(page(`BAD ${'word '.repeat(9000)}`)))]);
+test('a big page is repaired without writing all of it, and one that is too big is reported', async () => {
+  const words = (number) => Array.from({ length: number }, (none, index) => `<p>word ${index}</p>`).join('\n');
+  const engine = script([text(block(page(`BAD\n${words(1200)}`)))], [text('Hm.')], [text('Hm.')], [text(change('BAD', 'GOOD'))]);
   const reply = await ask(engine, { test: tester({ BAD: report('TypeError: a') }) });
-  assert.deepEqual([reply.check.state, reply.check.tooBig, engine.requests.length], ['failed', true, 1]);
+  assert.equal(reply.check.state, 'fixed');
+  assert.match(engine.requests[3].messages[1].text, /write only the lines that change/, 'there is no room for the whole page');
+
+  const most = script([text(block(page(`BAD\n${words(4000)}`)))]);
+  const left = await ask(most, { test: tester({ BAD: report('TypeError: a') }) });
+  assert.deepEqual([left.check.state, left.check.tooBig, most.requests.length], ['failed', true, 1]);
+});
+
+test('when a page is to be fixed, the answer is a better version that has been tried out', async () => {
+  const problem = { kind: 'error', text: 'TypeError: a', line: 9, code: 'BAD' };
+  const history = (problems = [problem]) => [
+    { role: 'user', text: 'Make a clock' }, { role: 'assistant', parts: [text(block(page('BAD')))] },
+    { role: 'user', text: 'The page has a problem: TypeError: a', fix: { html: page('BAD'), problems } },
+  ];
+  const fix = async (engine, { problems, ...options }) => {
+    const reply = newReply(model);
+    await answer({ engine, model, think: false, history: history(problems), instructions: '', context: 16384, reply, ...options });
+    return reply;
+  };
+  const engine = script([text(change('BAD', 'GOOD'))]);
+  const fixed = await fix(engine, { test: tester({ BAD: report(problem) }) });
+  assert.deepEqual([fixed.status, fixed.check.state, fixed.check.unseen], ['done', 'fixed', undefined]);
+  assert.equal(textOf(fixed), `The cause is this line.\n\n${block(page('GOOD'))}`);
+  assert.match(engine.requests[0].messages[1].text, /“Make a clock”[\s\S]+1\. TypeError: a, at line 9: `BAD`/);
+
+  // A remark becomes a problem when someone wants it gone.
+  const remark = '“Reset” stayed disabled.';
+  const noted = { ...report(), notes: ['Something else.', remark] };
+  const minded = script([text(change('BAD', 'SAME'))], [text(change('BAD', 'GOOD'))]);
+  const rid = await fix(minded, { problems: [{ text: remark }], test: tester({ BAD: noted, SAME: noted, GOOD: { ...report(), notes: ['Something else.'] } }) });
+  assert.deepEqual([rid.check.state, rid.check.fixed.map((one) => one.text), rid.check.notes, minded.requests.length], ['fixed', [remark], ['Something else.'], 2]);
+
+  // What someone ran into may never happen in the test. Then nobody knows whether it is gone.
+  const unseen = await fix(script([text(change('BAD', 'GOOD'))]), { test: tester({}) });
+  assert.deepEqual([unseen.check.state, unseen.check.unseen, unseen.check.fixed], ['passed', true, []]);
+  assert.ok(textOf(unseen).includes('GOOD'));
+  const worse = await fix(script(...Array.from({ length: 3 }, () => [text(change('BAD', 'WORSE'))])), { test: tester({ WORSE: report('SyntaxError: b') }) });
+  assert.deepEqual([worse.check.state, worse.note, worse.parts, worse.check.problems], ['failed', 'unfixed', [], [problem]]);
+
+  const failed = await fix(script(new EngineError('unreachable', 'Gone')), { test: tester({ BAD: report(problem) }) });
+  assert.deepEqual([failed.status, failed.error.message, failed.check, failed.parts], ['error', 'Gone', null, []]);
+  const controller = new AbortController();
+  const stopped = await fix(script(() => { controller.abort(); return [text('x')]; }), { signal: controller.signal, test: tester({ BAD: report(problem) }) });
+  assert.deepEqual([stopped.status, stopped.error, stopped.check], ['stopped', null, null]);
+  const plain = script([text('Hm.')]);
+  assert.equal(textOf(await fix(plain, {})), 'Hm.', 'without the test it is a question like any other');
+  assert.equal(plain.requests[0].messages.length, 4);
 });
 
 test('a page written without a code fence is still tested', async () => {

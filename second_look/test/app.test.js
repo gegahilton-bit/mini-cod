@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
-import { after, before, beforeEach, describe, test } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { startFakeOllama } from './fake-ollama.js';
 import { events, fakeServer } from './fake-server.js';
@@ -54,6 +54,9 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
     page.setDefaultTimeout(15000);
     errors = [];
     await page.exposeFunction('noteError', (text) => { errors.push(text); });
+    page.on('console', (message) => { // The test of a page must not break down itself.
+      if (/page test ended early|controls could not be looked at/.test(message.text())) errors.push(message.text().split('\n')[0]);
+    });
     // Only the stand-in may be used, even if a real Ollama is running on this computer.
     await page.route('http://127.0.0.1:11434/**', (route) => route.abort('connectionrefused'));
     await page.addInitScript((address) => {
@@ -65,6 +68,53 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
     }, ollama.url);
     await page.goto(url);
     await page.waitForFunction(() => document.querySelector('#model').value === 'fake:4b');
+  });
+
+  /** Texts and symbols that are hard to tell from what is behind them, in the light and in the dark colours. */
+  const unreadable = () => page.evaluate(() => {
+    const paper = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+    const read = (color) => { // As red, green, blue and alpha.
+      paper.clearRect(0, 0, 1, 1);
+      paper.fillStyle = color;
+      paper.fillRect(0, 0, 1, 1);
+      return [...paper.getImageData(0, 0, 1, 1).data];
+    };
+    const brightness = (color) => {
+      const [r, g, b] = read(color).map((value) => (value <= 10 ? value / 3294.6 : ((value / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const behind = (element) => {
+      for (let node = element; node; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        const color = node.matches('.tag') ? style.getPropertyValue('--back') : style.backgroundColor;
+        if (read(color)[3] === 255) return color;
+      }
+      return 'white';
+    };
+    const found = new Set();
+    const root = document.documentElement;
+    const { theme } = root.dataset;
+    const dialog = document.querySelector('dialog[open]');
+    for (const name of ['light', 'dark']) {
+      root.dataset.theme = name;
+      for (const element of (dialog ?? document.body).querySelectorAll('*')) {
+        if (element.closest('[inert], :disabled') || !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+        const symbol = element.matches('svg');
+        const empty = element.placeholder && !element.value;
+        const text = symbol ? element.parentElement.ariaLabel ?? element.parentElement.textContent
+          : element.placeholder || [...element.childNodes].map((node) => (node.nodeType === Node.TEXT_NODE ? node.data.trim() : '')).join('');
+        if (!symbol && !text) continue;
+        const [dark, bright] = [getComputedStyle(element, empty ? '::placeholder' : null).color, behind(element)].map(brightness).sort((a, b) => a - b);
+        const contrast = (bright + 0.05) / (dark + 0.05);
+        if (contrast < (symbol ? 3 : 4.5)) found.add(`${name}: ${symbol ? 'symbol of ' : ''}“${text.trim().slice(0, 40)}” ${contrast.toFixed(1)}`);
+      }
+    }
+    root.dataset.theme = theme;
+    return [...found];
+  });
+  afterEach(async () => {
+    assert.deepEqual(errors, []);
+    assert.deepEqual(await unreadable(), [], 'everything can be read');
   });
 
   const ask = async (question) => {
@@ -115,7 +165,6 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
       await page.reload();
       await page.waitForSelector('.reply');
       assert.match(await page.locator('.reply').nth(1).innerText(), /so fake:4b on this computer answered/, 'it is still said after a reload');
-      assert.deepEqual(errors, []);
     } finally {
       await close();
     }
@@ -138,7 +187,6 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
       await page.getByRole('button', { name: 'Forget this key' }).click();
       await place(/^Runs on this computer, without limits\.$/);
       assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage }))).includes('secret-key'));
-      assert.deepEqual(errors, []);
     } finally {
       await close();
       bare.stop();
@@ -149,13 +197,11 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
     const reply = await ask('What is the sum?');
     assert.match(await reply.locator('.prose').innerText(), /32\.26/);
     assert.match(await reply.locator('.tag').innerText(), /Worked out with code/);
-    assert.deepEqual(errors, []);
   });
 
   test('code counts as a check only when it proves something', async () => {
     assert.match(await (await ask('Just guess')).locator('.tag').innerText(), /Not checked/);
     assert.match(await (await ask('Let it differ')).locator('.tag').innerText(), /The answer gives a different number than the code/);
-    assert.deepEqual(errors, []);
   });
 
   test('a broken page is found, sent back and shown fixed', async () => {
@@ -165,7 +211,7 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
     const inside = page.frameLocator('#panel iframe').frameLocator('iframe');
     await inside.locator('#more').click();
     assert.equal(await inside.locator('#more').innerText(), '1');
-    assert.deepEqual(errors, []);
+    assert.equal(await inside.locator('h1').innerText(), 'Broken', 'only the line with the mistake was changed');
   });
 
   test('a mistake that only shows after a minute and a half is found within seconds', async () => {
@@ -173,7 +219,6 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
     assert.match(await reply.locator('.tag').innerText(), /Page tested and fixed: 1 problem found, none left/);
     const { messages } = ollama.log.findLast((entry) => entry.path === '/api/chat').body;
     assert.match(messages.at(-1).content, /ring is not defined/);
-    assert.deepEqual(errors, []);
   });
 
   test('message boxes that never stop are held back, and a fix is offered', async () => {
@@ -190,8 +235,43 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
     await page.getByText('The message “Game over” opens again and again').waitFor();
     await page.waitForTimeout(700);
     assert.equal(shown, 4);
-    assert.ok(await page.getByText('Ask for a fix').isVisible());
-    assert.deepEqual(errors, []);
+
+    // The fixed page is tried out as well, although testing is switched off, and takes the place of the open one.
+    await page.getByText('Ask for a fix').click();
+    await page.getByText('The page was fixed, so it has been started again.').waitFor();
+    const fixed = page.locator('.reply').last();
+    assert.match(await fixed.locator('.tag').innerText(), /Page tested and fixed: 2 problems found, none left/, 'it has a dead button as well');
+    assert.equal(await page.locator('#panel h2').innerText(), 'Fixed');
+    assert.equal(await page.locator('.panel-notice').innerText(), '');
+    assert.match(ollama.log.at(-1).body.messages.at(-1).content, /made for the request: “Too many boxes”[\s\S]+“Game over” opens again and again/);
+  });
+
+  test('a fix that was asked for is tried out, and one that does not help is not shown', async () => {
+    const wish = async (reply, button) => {
+      const count = await page.locator('.reply').count();
+      await reply.getByText(button, { exact: true }).click();
+      await page.waitForFunction((before) => document.querySelectorAll('.reply').length > before && document.querySelector('#stop').hidden, count);
+      return page.locator('.reply').last();
+    };
+    const remark = await ask('Make one with a dead button');
+    await remark.locator('summary').click();
+    const fixed = await wish(remark, 'Ask for a fix');
+    assert.match(await page.locator('.question').last().innerText(), /The page has a problem:\n- “Reset” could never be clicked[\s\S]+Please say what causes it, and fix it\./);
+    assert.match(await fixed.locator('.tag').innerText(), /Page tested and fixed: 1 problem found, none left/);
+
+    let reply = await ask('Make something hopeless');
+    for (let round = 0; round < 2; round++) { // The page has to be known the second time too.
+      reply = await wish(reply, 'Ask for another fix');
+      assert.match(await reply.innerText(), /Nothing that was tried has helped, so the page stays as it was\.[\s\S]+Page tested: it has a problem[\s\S]+nothing is not defined/);
+      assert.equal(await reply.getByText('Open page').count(), 0);
+    }
+    assert.match(ollama.log.at(-1).body.messages.at(-1).content, /made for the request: “Make something hopeless”/);
+
+    // After a change by hand, it is a question like any other.
+    await page.locator('.question').last().getByLabel('Edit and ask again').click();
+    await page.locator('.edit textarea').fill('Never mind, just echo');
+    await page.locator('.edit').getByText('Ask again').click();
+    await page.waitForFunction(() => /"content":"Never mind/.test(document.querySelector('.message:last-child').textContent) && document.querySelector('#stop').hidden);
   });
 
   test('thinking about an answer does not count as an endless loop', async () => {
@@ -262,7 +342,6 @@ ${code}
     assert.match(early[0][1], /asks for "\.card" before there is any/);
     assert.deepEqual(later.map(([text]) => text), ['After a new start, nothing happens when “card” is clicked']);
     assert.deepEqual(good, [[], []]);
-    assert.deepEqual(errors, []);
   });
 
   test('buttons without code and code that cannot be read are found', async () => {
@@ -277,7 +356,17 @@ ${code}
     assert.match(dead[0][1], /The code looks for #addButton, which is not on the page/);
     assert.deepEqual(quote.map(([text]) => text), ['The quotation mark that ends onclick is missing']);
     assert.deepEqual([good, menu], [[], []], 'a menu that opens with CSS alone needs no code');
-    assert.deepEqual(errors, []);
+  });
+
+  test('the model is told why a name cannot be found', async () => {
+    const press = (open, code) => `<!doctype html><button onclick="go()">Go</button><p id="n"></p>\n<${open}>\n${code}\n</script>`;
+    const go = "function go() { document.getElementById('n').textContent += 'x'; }";
+    const pages = await tryOut(press('script', go), press('script', `const setUp = () => { ${go} };\nsetUp();`), press('script type="module"', go), press('script', go.replace('go', 'begin')));
+    assert.deepEqual(pages.map((problems) => problems.map(([text]) => text.replace("Can't find variable: go", 'go is not defined'))), [[], ...Array(3).fill(['ReferenceError: go is not defined'])]);
+    const [, [[, inside]], [[, module]], [[, never]]] = pages;
+    assert.match(inside, /^It is declared at line 3, .+ only counts inside the function/);
+    assert.match(module, /^It is declared at line 3, .+ Leave out type="module"\.$/);
+    assert.match(never, /^It is never declared\./);
   });
 
   test('a button that works only when it is hidden is found, and one that works late is not blamed', async () => {
@@ -302,7 +391,36 @@ ${code}
     assert.deepEqual(backwards.map(([text]) => text), ['Nothing happens when “Next” is clicked']);
     assert.match(backwards[0][1], /hidden as soon as it gets one/);
     assert.deepEqual([good, slow], [[], []]);
-    assert.deepEqual(errors, []);
+  });
+
+  test('a button that a repair has hidden for good is known to be there', async () => {
+    const quiz = (then, more = '') => `<!doctype html><style>.hidden { display: none; }</style>
+      <button id="yes">Yes</button>
+      <button id="next" class="hidden">Next</button><button id="off" disabled>Off</button>${more}
+      <script>
+        document.getElementById('next').onclick = ({ target }) => target.classList.add('hidden');
+        document.getElementById('yes').onclick = () => { ${then} };
+      </script>`;
+    const unused = await page.evaluate(async (all) => {
+      const { testPage } = await import('/js/pages.js');
+      const reports = [];
+      for (const html of all) reports.push(await testPage(html));
+      return reports.map((report) => report.unused.map(({ name, label, line }) => [name, label, line]));
+    }, [quiz(''), quiz("document.getElementById('next').classList.remove('hidden');"), quiz("document.getElementById('off').disabled = false; setTimeout(() => { document.getElementById('off').disabled = true; }, 300);")]);
+    assert.deepEqual(unused, [[['#next', 'Next', 3], ['#off', 'Off', 3]], [['#off', 'Off', 3]], [['#next', 'Next', 3]]]);
+  });
+
+  test('a page that keeps writing to the console does not fill up the memory', async () => {
+    let written = 0;
+    page.on('console', () => { written++; });
+    const [busy, early] = await tryOut(
+      '<!doctype html><p>Hi</p><script>const frame = () => { console.log("frame"); console.table([1]); Promise.reject(new Error("no")); requestAnimationFrame(frame); }; frame();</script>',
+      '<!doctype html><head><script>document.getElementById("go").onclick = () => {};</script></head><button id="go">Go</button>',
+    );
+    assert.deepEqual(busy.map(([text]) => text), ['Error: no']);
+    assert.ok(written < 5, `${written} messages`); // The browser reports the mistake in the second page.
+    assert.match(early[0][0], /^TypeError: /);
+    assert.equal(early[0][1], 'The code looks for #go before it is on the page. Run it after the HTML.');
   });
 
   test('a button that stays disabled is mentioned, and never clicked', async () => {
@@ -319,11 +437,24 @@ ${code}
         reset.onclick = () => { past.pop().toFixed(); reset.disabled = !past.length; };
       </script>`));
     assert.deepEqual(notes, [[[], ['“Reset” could never be clicked, because it stayed disabled.']], [[], []], [[], []]]);
-    assert.deepEqual(errors, []);
   });
 
   test('typing and clicking are like those of a person', async () => {
-    const [echo, picky] = await tryOut(
+    const [lists, brief, echo, picky] = await tryOut(
+      `<!doctype html><select id="kind"><option>Fruit<option>Nothing</select><select id="thing"><option>Apple<option>Pear</select><script>
+        document.getElementById('kind').onchange = () => { document.getElementById('thing').replaceChildren(); };
+      </script>`,
+      `<!doctype html><p id="box"><input id="a"> <input id="b"></p><script>
+        const box = document.getElementById('box');
+        for (const id of ['a', 'b']) {
+          const input = document.getElementById(id);
+          input.onchange = () => {
+            box.replaceChildren();
+            setTimeout(() => { box.append(input); }, 500);
+          };
+          input.oninput = input.onkeydown = input.onkeyup = () => { input.parentElement.title = 'Typing'; };
+        }
+      </script>`,
       `<!doctype html><input id="field"><p id="echo"></p><script>
         document.getElementById('field').addEventListener('input', ({ data }) => { document.getElementById('echo').textContent += data; });
       </script>`,
@@ -341,8 +472,7 @@ ${code}
         }
       </script>`,
     );
-    assert.deepEqual([echo, picky], [[], []]);
-    assert.deepEqual(errors, []);
+    assert.deepEqual([lists, brief, echo, picky], [[], [], [], []]);
   });
 
   test('words that get onto a page by mistake are found', async () => {
@@ -358,7 +488,6 @@ ${code}
       ['The page shows “null”, as in “Best: null”'],
     ]);
     assert.deepEqual(quiz, [], 'here the word is meant to be there');
-    assert.deepEqual(errors, []);
   });
 
   test('a mistake that needs a click anywhere, or a timer that never stops, is found', async () => {
@@ -375,7 +504,6 @@ ${code}
     assert.match(anywhere.join(), /burst is not defined/);
     assert.deepEqual(again.map(([text]) => text), ['The message “Time is up!” opens again and again']);
     assert.deepEqual(good, []);
-    assert.deepEqual(errors, []);
   });
 
   test('thinking without an opening tag is not taken for the answer', async () => {
@@ -383,7 +511,6 @@ ${code}
     assert.equal(await reply.locator('.prose').innerText(), 'It is 4.');
     assert.match(await reply.locator('details.aside summary').innerText(), /^Thought for/);
     assert.match(await reply.locator('.aside-text').textContent(), /^Two and two make four\.\s*$/);
-    assert.deepEqual(errors, []);
   });
 
   test('code can use variables it has not declared', async () => {
@@ -398,7 +525,31 @@ ${code}
     const reply = await ask('Make something hopeless');
     assert.match(await reply.innerText(), /nothing is not defined/);
     assert.match(await reply.locator('.tag').innerText(), /Page tested: it (still )?has a problem/);
-    assert.deepEqual(errors, []);
+    const asked = ollama.log.filter(({ path }) => path === '/api/chat').slice(-3).map(({ body }) => body.messages.at(-1).content);
+    assert.equal(new Set(asked).size, 3, 'the same question would only get the same answer');
+    assert.match(asked[0], /It is never declared\.[\s\S]+OLD:[\s\S]+NEW:/);
+    assert.match(asked[1], /did not change anything[\s\S]+OLD:[\s\S]+NEW:/);
+    assert.match(asked[2], /the complete corrected page/);
+  });
+
+  test('everything can be read, whatever is open', async () => {
+    const look = async (what) => assert.deepEqual(await unreadable(), [], what);
+    await look('the start');
+    for (const question of ['Make something broken', 'Make something hopeless', 'Just guess', 'What is the sum?', 'Let it differ', 'Please think', 'This will fail', 'Make one with a dead button']) {
+      const reply = await ask(question);
+      await reply.locator('details').evaluateAll((parts) => parts.forEach((part) => { part.open = true; }));
+      await look(question);
+    }
+    assert.match(await page.locator('.reply .tag').last().innerText(), /1 remark[\s\S]+stayed disabled[\s\S]+Ask for a fix/);
+    await page.locator('.reply').last().getByText('Open page').click();
+    await look('a page beside the chat');
+    await page.click('#open-sidebar');
+    await look('the list of chats over it');
+    await page.click('#open-settings');
+    await look('the settings');
+    await page.keyboard.press('Escape');
+    await page.selectOption('#model', '');
+    await look('the choice of a model');
   });
 
   test('what a model writes cannot run in the app', async () => {
@@ -406,7 +557,6 @@ ${code}
     assert.equal(await reply.locator('table td').count(), 4);
     assert.equal(await reply.locator('script, img, a[href^="javascript"]').count(), 0);
     assert.doesNotMatch(await page.title(), /hacked/);
-    assert.deepEqual(errors, []);
   });
 
   test('chats are kept, and a deleted one can be brought back', async () => {
@@ -421,7 +571,6 @@ ${code}
     await page.click('.toast-action');
     await page.waitForSelector('.message');
     assert.equal(await page.locator('.message').count(), 2);
-    assert.deepEqual(errors, []);
   });
 
   test('what is changed in one tab is not undone by another', async () => {
@@ -437,7 +586,6 @@ ${code}
     assert.equal(instructions, 'Answer in rhymes.');
     assert.deepEqual(Object.values(models), ['plain:1b']);
     assert.equal(await other.inputValue('#model'), 'fake:4b', 'each tab keeps the model it is using');
-    assert.deepEqual(errors, []);
   });
 
   test('an answer can be stopped, and the chat goes on', async () => {
@@ -448,6 +596,5 @@ ${code}
     await page.waitForSelector('.message:last-child .message-actions');
     const reply = await ask('Still there?');
     assert.match(await reply.innerText(), /You said: Still there\?/);
-    assert.deepEqual(errors, []);
   });
 });

@@ -46,10 +46,15 @@ export function pageControls(tools) {
   const wired = new WeakSet(); // Everything that ever got a listener for one of these.
   const failed = new WeakSet(); // Got something for a click that is not a function.
   const ready = new WeakSet(); // Buttons that could be seen, and clicked, while they had code of their own.
+  const met = new Set(); // The names of all buttons that could be seen, and clicked, at some moment.
   const BUTTONS = 'button, input[type=button], [role=button]';
   const noteReady = (node) => {
     if (ready.has(node) || !(node instanceof Element) || !node.matches(BUTTONS)) return;
-    queueMicrotask(() => { if (!node.disabled && shown(node)) ready.add(node); }); // Not before the page is done with it.
+    queueMicrotask(() => { // Not before the page is done with it.
+      if (node.disabled || !shown(node)) return;
+      ready.add(node);
+      met.add(nameOf(node));
+    });
   };
   const listen = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function (type, listener) {
@@ -208,6 +213,7 @@ export function pageControls(tools) {
     const time = tools.now();
     const groups = new Map();
     for (const element of elements) {
+      if (element.matches(BUTTONS)) met.add(nameOf(element));
       const button = isButton(element);
       if (!button && !isHand(element)) continue;
       const own = button && written.has(nameOf(element));
@@ -276,6 +282,9 @@ export function pageControls(tools) {
     const name = nameOf(element);
     return element.disabled && isButton(element) && hasListener(element) && written.has(name) && !kinds.has(name) && !enabled.has(element);
   }).map(labelOf));
+  /** Buttons that nobody could ever click, because they were never there or always disabled. */
+  const neverMet = () => all(BUTTONS).map((element) => ({ name: nameOf(element), label: labelOf(element) }))
+    .filter(({ name }) => written.has(name) && !met.has(name));
   /** What does nothing when it is clicked, and the names of everything that does something. */
   const conclude = () => {
     const idle = [];
@@ -286,8 +295,12 @@ export function pageControls(tools) {
       const why = whyIdle(kind);
       if (why) idle.push({ key, why, id: kind.id, labels: [...kind.labels], selectors: [...kind.selectors] });
     }
-    const unknown = [...missed].filter((selector) => /^#[\w-]+$/.test(selector) && !byId.call(document, selector.slice(1)));
-    return { idle, live, links: lostLinks(), unknown, disabled: neverEnabled() };
+    const asked = [...missed].filter((selector) => /^#[\w-]+$/.test(selector));
+    const isThere = (selector) => byId.call(document, selector.slice(1));
+    return {
+      idle, live, links: lostLinks(), disabled: neverEnabled(), unused: neverMet(),
+      unknown: asked.filter((selector) => !isThere(selector)), late: asked.filter(isThere),
+    };
   };
 
   // ------------------------------------------------ what can be used

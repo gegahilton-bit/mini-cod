@@ -12,6 +12,14 @@ export function pageTester(tools) {
     PointerEvent, Promise, Proxy, Reflect, scrollBy, Set, String, Uint32Array, WeakMap,
   } = window;
 
+  // Every message in the browser's console holds on to a copy of the page's address, which is the whole page here.
+  // Many pages write one in each frame. Minutes of play in fast motion would then fill up the memory.
+  const warn = console.warn.bind(console);
+  for (const name of ['assert', 'count', 'debug', 'dir', 'dirxml', 'error', 'group', 'groupCollapsed', 'info', 'log', 'table', 'time', 'timeEnd', 'timeLog', 'trace', 'warn']) {
+    console[name] = () => {};
+  }
+  addEventListener('unhandledrejection', (event) => event.preventDefault()); // It has been reported already.
+
   // ------------------------------------------------ the clock
 
   // At first the page's clock runs like the real one. While the page is being played with, it jumps
@@ -266,7 +274,8 @@ export function pageTester(tools) {
     const { type, min, max, maxLength } = element;
     let data = null;
     if (element.options) {
-      pick(choices(element)).selected = true;
+      const option = pick(choices(element));
+      if (option) option.selected = true; // Another field may have changed the list.
     } else if (keep && element.value) {
       // Still worth telling the page about, because that is when it does its work.
     } else if (type === 'range') {
@@ -278,12 +287,14 @@ export function pageTester(tools) {
       data = element.value;
       entered = true;
     }
-    element.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data }));
-    element.dispatchEvent(new Event('change', { bubbles: true }));
+    for (const event of [new InputEvent('input', { bubbles: true, inputType: 'insertText', data }), new Event('change', { bubbles: true })]) {
+      if (element.isConnected) element.dispatchEvent(event); // It may be gone as soon as it is filled in.
+    }
   };
-  const key = (type, [name, code, number], target = document.activeElement ?? document.body ?? document) => {
+  const key = (type, [name, code, number], field) => {
     const event = new KeyboardEvent(type, { key: name, code, bubbles: true, cancelable: true });
     for (const old of ['keyCode', 'which']) Object.defineProperty(event, old, { value: number });
+    const target = field?.isConnected ? field : document.activeElement ?? document.body ?? document;
     target.dispatchEvent(event);
   };
   const press = (which, target) => {
@@ -508,7 +519,7 @@ export function pageTester(tools) {
       const stage = moving && visible('canvas').length > 0;
       tell('controls', { ...controls.conclude(), stage, deaf: !controls.hearsAnything() });
     } catch (error) {
-      console.warn('The controls could not be looked at.', error);
+      warn('The controls could not be looked at.', error);
     }
     tell('tried', tried);
   };
@@ -525,7 +536,7 @@ export function pageTester(tools) {
       await play({ time, most, idle: again ? 0 : 3000 });
       await startAgain();
     } catch (error) {
-      console.warn('The page test ended early.', error); // Not the page's fault, so it gets no blame.
+      warn('The page test ended early.', error); // Not the page's fault, so it gets no blame.
     }
     fast = false;
     finish();

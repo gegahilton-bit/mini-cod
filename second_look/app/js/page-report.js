@@ -24,6 +24,7 @@ export function describe(events, prepared, { loaded = true, starts = 1, before, 
     return code ? { line, code } : {};
   };
   const lineAt = (index) => (index < 0 ? {} : at(source.slice(0, index).split('\n').length));
+  const controls = events.filter(({ type }) => type === 'controls');
 
   let lostScript = false; // Then mistakes that follow from it say nothing about the page.
   let noScript = false;
@@ -77,13 +78,13 @@ export function describe(events, prepared, { loaded = true, starts = 1, before, 
     // With a library missing, errors about it say nothing about the page itself.
     if (lostScript && /is not defined|undefined|null|Can't find variable/i.test(message)) continue;
     const unreadable = /^SyntaxError/.test(message) && !/JSON/.test(message) && prepared.unreadable !== false;
-    const hint = unreadable ? 'The browser ignores the whole script because of this.' : '';
+    const hint = unreadable ? 'The browser ignores the whole script because of this.' : explain(message, prepared, at, controls);
     add({ kind: 'error', text: message, ...at(prepared.sourceLine(line)), hint });
   }
 
   const notes = [];
   for (const { word, text, entered } of events.filter(({ type }) => type === 'slip')) {
-    if (outside.size || noScript || !SLIP.test(word) || isAbout(source, word)) continue;
+    if (outside.size || noScript || !SLIP.test(word) || DATA.test(text) || isAbout(source, word)) continue;
     const what = `“${word}”${text && text !== word ? `, as in “${text}”` : ''}`;
     // What was typed in or worked out from it may not have made any sense.
     const unclear = /\b(eval|Function)\s*\(/.test(source) || (entered && /^(NaN|Invalid)/.test(word));
@@ -92,10 +93,13 @@ export function describe(events, prepared, { loaded = true, starts = 1, before, 
   }
 
   // The rest is only worth saying when nothing above explains it.
+  let idle = [];
+  let unused = [];
   if (!lostScript && !noScript && !problems.some(({ kind }) => kind === 'error' || kind === 'stuck')) {
-    const { problems: found, notes: remarks } = describeControls(events, source, lineAt);
-    found.forEach(add);
-    notes.push(...remarks);
+    const found = describeControls(controls, source, lineAt);
+    found.problems.forEach(add);
+    notes.push(...found.notes);
+    ({ idle, unused } = found);
   }
   // A hidden tab does not draw at all.
   if (!problems.some(({ kind }) => kind !== 'deaf' && kind !== 'slip') && !outside.size && !hidden && loaded) {
@@ -111,13 +115,41 @@ export function describe(events, prepared, { loaded = true, starts = 1, before, 
     notes,
     outside: [...outside],
     unsure: lostScript,
+    idle, // The names of all buttons that do nothing.
+    unused, // The buttons that nobody could ever click.
     tried: { buttons: tried?.buttons ?? 0, fields: tried?.fields ?? 0, keys: tried?.keys ?? 0, seconds: tried?.seconds ?? 0 },
   };
 }
 
+const WHERE = {
+  '': 'this code runs before that.',
+  part: 'that only counts inside the function or block around it. Declare it outside of them, where all who use it can see it.',
+  module: 'nothing outside of a module can see its names. Leave out type="module".',
+};
+
+/** What the model should know about an error, because it would have to search for it in the whole page. */
+function explain(message, { declared, unreadable }, at, controls) {
+  const [, one, other] = /^ReferenceError: (?:([\w$]+) is not defined|Can't find variable: ([\w$]+))/.exec(message) ?? [];
+  if (one ?? other) {
+    const place = declared?.get(one ?? other);
+    if (!place) return unreadable === false ? 'It is never declared. Declare it, or use the name that was meant.' : '';
+    return `It is declared at line ${place.line}, \`${at(place.line).code}\`, but ${WHERE[place.inside]}`;
+  }
+  if (!/^TypeError.*\bnull\b/.test(message)) return '';
+  const [unknown, late] = ['unknown', 'late'].map((key) => [...new Set(controls.flatMap((round) => namesIn(round[key])))].slice(0, 3));
+  return [
+    unknown.length > 0 && missing(unknown),
+    late.length > 0 && `The code looks for ${listOf(late)} before ${late.length === 1 ? 'it is' : 'they are'} on the page. Run it after the HTML.`,
+  ].filter(Boolean).join(' ');
+}
+
+const namesIn = (value) => (Array.isArray(value) ? value.filter((text) => typeof text === 'string').map((text) => text.slice(0, 80)) : []);
+const missing = (selectors) => `The code looks for ${listOf(selectors)}, which ${selectors.length === 1 ? 'is' : 'are'} not on the page.`;
+
 // ---------------------------------------------------------------- words that are there by mistake
 
 const SLIP = /^(undefined|null|NaN|Invalid Date|\[object \w{1,40}\])$/;
+const DATA = /"\s*:\s*null\b|[[,]\s*null\s*[,\]]/; // Data that is shown as text, such as {"age": null}.
 const SLIPS = {
   undefined: 'A value is shown that does not exist. Look for a misspelled name, a property that is not there or an index that is too high.',
   null: 'A value is shown that is still empty, such as one from localStorage that has not been saved yet. Give it a value to start with.',
@@ -151,13 +183,12 @@ const HINTS = {
 const WRITTEN = ['written', 'result', 'backwards']; // Reasons that are about a button in the page's own HTML.
 
 /** Buttons, cards and links that do nothing when they are clicked, and games without any controls. */
-function describeControls(events, source, lineAt) {
+function describeControls(rounds, source, lineAt) {
   const problems = [];
   const notes = [];
-  const rounds = events.filter(({ type }) => type === 'controls');
+  const accused = [];
   const list = (key) => rounds.flatMap((round) => (Array.isArray(round[key]) ? round[key] : []));
-  const texts = (value) => (Array.isArray(value) ? value.filter((text) => typeof text === 'string').map((text) => text.slice(0, 80)) : []);
-  if (!rounds.length) return { problems, notes };
+  if (!rounds.length) return { problems, notes, idle: accused, unused: [] };
 
   const words = source.replace(/<style\b[\s\S]*?<\/style\s*>/gi, '');
   if (rounds.every(({ deaf }) => deaf) && rounds.some(({ stage }) => stage) && GAME.test(words) && !BY_ITSELF.test(words)) {
@@ -167,15 +198,16 @@ function describeControls(events, source, lineAt) {
   const live = new Set(list('live'));
   const groups = new Map();
   for (const { key, why, id, labels, selectors } of list('idle').filter(Boolean)) {
-    if (!texts(labels).length || (live.has(key) && why !== 'restart')) continue; // Or it did something in another round.
-    const asked = why === 'early' ? askedForClicks(source, texts(selectors)) : null;
+    if (!namesIn(labels).length || (live.has(key) && why !== 'restart')) continue; // Or it did something in another round.
+    const asked = why === 'early' ? askedForClicks(source, namesIn(selectors)) : null;
     if (why === 'early' && !asked) continue;
     if (!groups.has(why)) groups.set(why, { names: new Set(), index: -1, asked });
     const group = groups.get(why);
-    texts(labels).forEach((label) => group.names.add(label));
-    if (group.index < 0) group.index = asked?.index ?? (WRITTEN.includes(why) ? findButton(source, id, texts(labels)[0]) : -1);
+    namesIn(labels).forEach((label) => group.names.add(label));
+    accused.push(String(key), ...namesIn(labels));
+    if (group.index < 0) group.index = asked?.index ?? (WRITTEN.includes(why) ? findButton(source, id, namesIn(labels)[0]) : -1);
   }
-  const unknown = [...new Set(texts(list('unknown')))].slice(0, 3);
+  const unknown = [...new Set(namesIn(list('unknown')))].slice(0, 3);
   for (const [why, { names, index, asked }] of groups) {
     const what = `${nameSome([...names])} ${names.size === 1 ? 'is' : 'are'} clicked`;
     if (why === 'written' && !hasCode(source)) {
@@ -184,24 +216,28 @@ function describeControls(events, source, lineAt) {
     }
     const hint = asked
       ? `The code asks for "${asked.selector}" before there is any, so none of them gets a click listener. Add it when each of them is made, or listen on the element around them.`
-      : [HINTS[why], why === 'written' && unknown.length > 0 && `The code looks for ${listOf(unknown)}, which ${unknown.length === 1 ? 'is' : 'are'} not on the page.`].filter(Boolean).join(' ');
+      : [HINTS[why], why === 'written' && unknown.length > 0 && missing(unknown)].filter(Boolean).join(' ');
     problems.push({ kind: 'idle', text: `${why === 'restart' ? 'After a new start, nothing' : 'Nothing'} happens when ${what}`, ...lineAt(index), hint });
   }
 
-  const locked = rounds.map(({ disabled }) => texts(disabled)).reduce((all, some) => all.filter((label) => some.includes(label)));
+  const locked = rounds.map(({ disabled }) => namesIn(disabled)).reduce((all, some) => all.filter((label) => some.includes(label)));
   if (locked.length) {
     const names = nameSome([...new Set(locked)]);
     notes.push(locked.length === 1 ? `${names} could never be clicked, because it stayed disabled.` : `${names} could never be clicked, because they stayed disabled.`);
   }
 
-  const links = new Map(list('links').filter(Boolean).map(({ id, label }) => texts([id, label])).filter((link) => link.length === 2));
+  const links = new Map(list('links').filter(Boolean).map(({ id, label }) => namesIn([id, label])).filter((link) => link.length === 2));
   if (links.size) {
     const [id] = links.keys();
     const names = nameSome([...new Set(links.values())]);
     const text = links.size === 1 ? `The link ${names} leads to a part of the page that does not exist` : `The links ${names} lead to parts of the page that do not exist`;
     problems.push({ kind: 'link', text, ...lineAt(source.indexOf(`#${id}`)), hint: `Give the right part of the page id="${id}", or change the link.` });
   }
-  return { problems, notes };
+
+  const never = rounds.map(({ unused }) => (Array.isArray(unused) ? unused : []).map((item) => namesIn([item?.name, item?.label])).filter((item) => item.length === 2));
+  const unused = never[0].filter(([name]) => never.every((round) => round.some(([other]) => other === name)))
+    .map(([name, label]) => ({ name, label, ...lineAt(findButton(source, name.startsWith('#') ? name.slice(1) : '', label)) }));
+  return { problems, notes, idle: accused, unused };
 }
 
 /** “7”, “8”, “9” and 11 more */

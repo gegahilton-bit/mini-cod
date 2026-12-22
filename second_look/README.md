@@ -18,7 +18,7 @@ goes wrong is sent back to the model to be fixed.
 |---|---------|-------|
 | 1 | Runs open models on your computer with [Ollama](https://ollama.com), LM Studio or llama.cpp, or online with the free models of [OpenRouter](https://openrouter.ai) | `engines.js` |
 | 2 | Works out sums, counts and dates with JavaScript in a sandbox, and shows the code | `runner.js` |
-| 3 | Opens every web page the model writes, uses its buttons and keys, plays it for up to ten minutes in fast motion, and has errors, endless loops, blank screens and dead buttons repaired | `pages.js`, `page-tester.js`, `page-controls.js`, `assistant.js` |
+| 3 | Opens every web page the model writes, uses its buttons and keys, plays it for up to ten minutes in fast motion, and has errors, endless loops, blank screens and dead buttons repaired | `pages.js`, `page-tester.js`, `page-controls.js`, `repair.js` |
 | 4 | Never leaves you stuck at a limit: a model on your computer can be used as much as you like, and it takes over when the free online requests are used up | `patience.js`, `assistant.js` |
 | 5 | Says under each answer what was checked. Yellow always means "checked" | `check.js` |
 | 6 | Shows finished pages next to the chat, with their code, and saves them as a file | `page-panel.js` |
@@ -29,7 +29,8 @@ goes wrong is sent back to the model to be fixed.
 
 ## Running
 
-Requires **[Node.js](https://nodejs.org) 18+**. There is nothing else to install and no build step.
+Requires **[Node.js](https://nodejs.org) 18+** and a browser from 2024 or later. There is
+nothing else to install and no build step.
 
 ```bash
 cd second_look
@@ -70,7 +71,7 @@ question ──► model ──► writes code? ──► sandbox runs it ──
                └────────────────────────────────────────────────────────────────────────────┘
              answer ──► has a web page? ──► opened out of sight and tried ──► no errors ──► shown
                              ▲                        │
-                             └── repaired, up to twice ◄── errors, with the line they came from
+                             └── repaired ◄─ up to 3 times ─ errors, with the line they came from
 ```
 
 * **Code** runs in a worker inside a sandboxed frame, without network, for up to
@@ -92,8 +93,13 @@ question ──► model ──► writes code? ──► sandbox runs it ──
   mistake. The model is told what to look for in its code.
 * **Remarks** are for what may be meant that way, such as a button that stayed
   disabled the whole time. Nothing is changed because of them unless you ask for it.
-* **A repair counts only if it helps.** The new version is tested like the first
-  one, and the better of the two is kept.
+* **A repair** is a few changed lines, not the whole page again. Small models tend
+  to copy a long page as it is, mistakes included. The model first says what causes
+  the problem and then writes the old and the new lines, and the app puts them in.
+  After an attempt that did not help, it is told so, and the third time it writes
+  the whole page.
+* **It counts only if it helps.** The new version is tested like the first one, and
+  the better of the two is kept. Hiding a dead button does not count as a repair.
 
 ## Limits
 
@@ -101,8 +107,8 @@ question ──► model ──► writes code? ──► sandbox runs it ──
   them. That does not show that they do the right thing, or everything you asked
   for, and random play does not reach the last level of a game. Facts are never
   checked.
-* Fixing a page takes as long as writing it again, which can be minutes on a
-  computer without a graphics card.
+* Without a graphics card, writing a page takes minutes, and every attempt to fix
+  it takes another minute or more.
 * In Safari, the first key press in a game may get lost.
 * Inside the app, a page cannot fetch data such as the weather, or use the camera
   or other files. Save it and open it on its own for that.

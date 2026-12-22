@@ -10,8 +10,8 @@ const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'se
 let port;
 let child;
 
-const start = () => {
-  const run = spawn(process.execPath, [script], { env: { ...process.env, PORT: String(port), HOST: '' } });
+const start = (wanted = port) => {
+  const run = spawn(process.execPath, [script], { env: { ...process.env, PORT: String(wanted), HOST: '' } });
   run.output = '';
   run.stdout.on('data', (data) => { run.output += data; });
   run.stderr.on('data', (data) => { run.output += data; });
@@ -50,6 +50,14 @@ test('serves the app with the right types', async () => {
   const computer = JSON.parse((await get('/system')).body);
   assert.ok(computer.memoryGB > 0);
   assert.equal(typeof computer.appleChip, 'boolean');
+});
+
+test('explains a port that cannot be used', async () => {
+  await Promise.all(['abc', '0', '70000', '80.5', '-1'].map(async (wanted) => {
+    const run = start(wanted);
+    assert.equal(await new Promise((resolve) => { run.once('close', resolve); }), 1, wanted);
+    assert.equal(run.output, `PORT has to be a number from 1 to 65535, not “${wanted}”.\n`);
+  }));
 });
 
 test('stays inside its folder', async () => {

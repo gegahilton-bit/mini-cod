@@ -16,7 +16,7 @@ export class PagePanel {
   #events = [];
   #opener = null;
 
-  /** `onFix(problems)` asks the model to repair the page. */
+  /** `onFix(html, problems)` asks the model to repair the page. */
   constructor(root, { onFix, onToggle }) {
     this.root = root;
     this.onFix = onFix;
@@ -49,16 +49,14 @@ export class PagePanel {
     this.#start(true);
   }
 
-  /** Shows the newer version of a page that is open. */
-  update(key, html) {
-    if (this.#key !== key || !html || html === this.#html) return;
+  /** Shows the newer version of a page, if it is open. `from` is the page that was to be fixed, which belongs to an earlier message. */
+  update(key, html, from) {
+    const isOpen = this.#key && (this.#key === key || this.#html === from);
+    if (!isOpen || !html || html === this.#html) return;
+    this.#key = key;
     this.#html = html;
     this.#start(false);
     toast('The page was fixed, so it has been started again.');
-  }
-
-  get key() {
-    return this.#key;
   }
 
   close() {
@@ -109,7 +107,7 @@ export class PagePanel {
     if (problems.length) {
       const [first, ...others] = problems;
       items.push(h('p', null, icon('warn'), h('span', null, `${first.text}${first.line ? ` (line ${first.line})` : ''}${others.length ? `, and ${others.length} more` : ''}`)),
-        h('button.button', { type: 'button', onclick: () => this.onFix(problems) }, 'Ask for a fix'));
+        h('button.button', { type: 'button', onclick: () => this.onFix(this.#html, problems) }, 'Ask for a fix'));
     } else if (outside.length) {
       items.push(h('p', null, icon('dash'), h('span', null, `Pages here can’t reach ${listOf(outside)}, so something may be missing.`)));
     }

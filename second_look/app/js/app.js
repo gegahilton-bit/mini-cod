@@ -7,7 +7,7 @@ import { Composer } from './composer.js';
 import { h, toast } from './dom.js';
 import { EngineError, createEngine } from './engines.js';
 import { PagePanel } from './page-panel.js';
-import { testPage } from './pages.js';
+import { findPage, testPage } from './pages.js';
 import { Runner } from './runner.js';
 import { contextSize, loadSettings, saveSettings, watchSettings } from './settings.js';
 import { SettingsDialog } from './settings-dialog.js';
@@ -41,14 +41,17 @@ const view = new ChatView(find('scroller'), find('jump'), {
   edit: editMessage,
   editEnded: () => { if (outdated) reload(outdated); },
   retry: retryReply,
-  fix: (problems) => send({ text: askForFix(problems), files: [], images: [] }),
+  fix(reply, problems) {
+    const asked = chat.messages[chat.messages.indexOf(reply) - 1]; // It has the page if the last attempt did not help.
+    fixPage(findPage(textOf(reply))?.html ?? asked?.fix?.html, problems);
+  },
   openPage: (message, html) => panel.open(message.id, html),
   openSetup: () => openSetup(),
   openSpare: () => openSetup({ spare: true }),
   openSettings,
 });
 const panel = new PagePanel(find('panel'), {
-  onFix: (problems) => send({ text: askForFix(problems), files: [], images: [] }),
+  onFix: fixPage,
   onToggle(open) {
     document.documentElement.classList.toggle('has-panel', open);
     dispatchEvent(new Event('panelchange'));
@@ -421,7 +424,13 @@ async function clearChats() {
 // ---------------------------------------------------------------- asking and answering
 
 /** Returns false when the message cannot be sent, so that it stays in the box. */
-function send({ text, files, images }) {
+/** Has a page fixed. `html` is the page as it is now. */
+function fixPage(html, problems) {
+  send({ text: askForFix(problems), files: [], images: [], fix: { html, problems } });
+}
+
+/** `fix` is there when a page is to be fixed: { html, problems }. */
+function send({ text, files, images, fix }) {
   if (!canAnswer()) return false;
   closeUndo(); // It would take this message away as well.
   if (!chat) {
@@ -431,7 +440,7 @@ function send({ text, files, images }) {
     view.show(chat);
     focusComposer();
   }
-  chat.messages.push({ id: newId(), role: 'user', text, files, images });
+  chat.messages.push({ id: newId(), role: 'user', text, files, images, ...(fix && { fix }) });
   view.refresh(chat.messages.at(-1));
   respond();
   return true;
@@ -450,7 +459,7 @@ function canAnswer() {
 function editMessage(message, text) {
   if (!canAnswer()) return false;
   const at = chat.messages.indexOf(message);
-  replaceFrom(at, [{ ...message, id: newId(), text }]);
+  replaceFrom(at, [{ ...message, id: newId(), text, fix: undefined }]); // Now it says something else.
   return true;
 }
 
@@ -501,6 +510,7 @@ function respond() {
 async function write({ chat: target, reply, controller }, { engine: used, model: usedModel, think }) {
   const release = lock(target.id);
   const saving = setInterval(() => save(target), 2000);
+  const { fix } = target.messages.at(-2);
   save(target).then(showState);
   await answer({
     engine: used,
@@ -512,7 +522,7 @@ async function write({ chat: target, reply, controller }, { engine: used, model:
     context: contextSize(settings, { kind: used.kind }, usedModel, computer.memoryGB),
     signal: controller.signal,
     run: (code, signal) => runner.run(code, signal),
-    test: settings.testPages ? (html, signal) => testPage(html, { signal }) : undefined,
+    test: settings.testPages || fix ? (html, signal) => testPage(html, { signal }) : undefined,
     // Only from online to this computer, never the other way: what is written here must not leave it unasked.
     spare: used.kind === 'openrouter' || usedModel.remote ? findSpare : undefined,
     onChange: () => view.refresh(reply),
@@ -523,7 +533,7 @@ async function write({ chat: target, reply, controller }, { engine: used, model:
   running.delete(target.id);
   release();
   view.refresh(reply);
-  if (panel.key === reply.id) panel.update(reply.id, view.pageOf(reply)?.html);
+  if (chat === target) panel.update(reply.id, view.pageOf(reply)?.html, fix?.html);
   showState();
   if (chat === target) find('announcer').textContent = reply.status === 'error' ? 'There was a problem.' : 'The answer is finished.';
   if (reply.error?.kind === 'unreachable') connect();

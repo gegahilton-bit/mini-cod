@@ -24,7 +24,7 @@ export function describeCheck({ status, check, mismatch, parts }) {
   return { kind: 'none', text: 'Not checked. Verify anything important.', more, problems: [] };
 }
 
-function describePage({ state, problems, notes = [], fixed, tried, outside, unsure, tooBig, repairStopped, repairError }) {
+function describePage({ state, problems, notes = [], fixed, tried, outside, unsure, unseen, tooBig, repairStopped, repairError }) {
   if (state === 'testing' || state === 'fixing') return null;
   if (state === 'untested') return { kind: 'none', text: 'Page not tested, because it was stopped first', more: [], problems: [] };
   const did = tried ? describeTried(tried) : '';
@@ -35,7 +35,7 @@ function describePage({ state, problems, notes = [], fixed, tried, outside, unsu
 
   if (state === 'failed') {
     const why = [
-      tooBig && 'The page is too long for the model to write again. A larger memory size in Settings would make room.',
+      tooBig && 'The page is too long for the model to fix it. A larger memory size in Settings would make room.',
       repairStopped && 'Fixing it was stopped.',
       repairError && `Fixing it did not work: ${repairError}`,
     ];
@@ -47,6 +47,14 @@ function describePage({ state, problems, notes = [], fixed, tried, outside, unsu
     };
   }
   if (unsure) return { kind: 'partly', text: `Page only partly tested${noted}`, more: [opened, blocked].filter(Boolean), problems: remarks };
+  if (unseen) {
+    return {
+      kind: 'partly',
+      text: `Page tested: no errors${noted}. But the test never ran into your problem, so please try it yourself`,
+      more: [...fixed.map(({ text }) => `Fixed: ${text}`), opened, blocked].filter(Boolean),
+      problems: remarks,
+    };
+  }
   if (state === 'fixed') {
     return {
       kind: 'pass',
@@ -61,5 +69,5 @@ function describePage({ state, problems, notes = [], fixed, tried, outside, unsu
 /** What to ask the model when a page has problems. */
 export function askForFix(problems) {
   const list = problems.map(({ text, line, code }) => `- ${text}${code ? ` (${line ? `line ${line}: ` : ''}\`${code}\`)` : ''}`);
-  return `The page has ${problems.length === 1 ? 'a problem' : 'some problems'}:\n${list.join('\n')}\n\nPlease fix ${problems.length === 1 ? 'it' : 'them'} and write out the whole page again.`;
+  return `The page has ${problems.length === 1 ? 'a problem' : 'some problems'}:\n${list.join('\n')}\n\nPlease say what causes ${problems.length === 1 ? 'it, and fix it' : 'them, and fix them'}.`;
 }

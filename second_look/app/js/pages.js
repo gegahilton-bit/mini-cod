@@ -108,13 +108,14 @@ const SCRIPT = new RegExp(`<!--[\\s\\S]*?-->|(<script${REST_OF_TAG})([\\s\\S]*?)
  */
 export function preparePage(html, { testing = false, limit = 2500, acorn = null, base = '' } = {}) {
   let unreadable = acorn ? false : undefined;
+  const declared = new Map();
   const guarded = html.replace(SCRIPT, (whole, open, code, close, offset) => {
     if (!acorn || open === undefined || attribute(open, 'src')) return whole;
     const type = attribute(open, 'type').toLowerCase();
     if (type && type !== 'module' && !/^(text|application)\/(x-)?(java|ecma)script$/.test(type)) return whole;
     try {
       const firstLine = countLines(html, offset + open.length);
-      return open + guardLoops(acorn, code, type === 'module' ? 'module' : 'script', firstLine) + close;
+      return open + guardLoops(acorn, code, type === 'module' ? 'module' : 'script', firstLine, declared) + close;
     } catch {
       unreadable = true;
       return whole;
@@ -130,6 +131,8 @@ export function preparePage(html, { testing = false, limit = 2500, acorn = null,
     source: html,
     /** Whether one of its scripts cannot be read, as far as this is known. */
     unreadable,
+    /** The names its scripts declare, each with { line, inside }: 'part' of a script, that is a function or block, 'module' or ''. */
+    declared,
     /** Turns a line number reported by the browser into one of the page as it was written. */
     sourceLine: (line) => (line < start ? line : line - added >= start ? line - added : 0),
   };
@@ -141,10 +144,12 @@ function countLines(text, end) {
   return lines;
 }
 
-/** Adds a call to the guard in every loop and in every function that calls itself. */
-export function guardLoops(acorn, code, sourceType, firstLine = 1) {
+/** Adds a call to the guard in every loop and in every function that calls itself. Notes in `declared` which names there are. */
+export function guardLoops(acorn, code, sourceType, firstLine = 1, declared = new Map()) {
   const tree = acorn.parse(code, { ecmaVersion: 'latest', sourceType, locations: true });
-  const guard = (node, use = '') => `globalThis.__loopGuard?.(${firstLine + node.loc.start.line - 1}${use && `, '${use}'`})`;
+  const lineOf = (node) => firstLine + node.loc.start.line - 1;
+  const guard = (node, use = '') => `globalThis.__loopGuard?.(${lineOf(node)}${use && `, '${use}'`})`;
+  const outermost = new Set(tree.body.flatMap((node) => (node.declaration ?? node)).flatMap((node) => node?.declarations ?? node));
   const edits = [];
   const insert = (at, text, from = -1) => edits.push({ at, text, from });
   const wrap = ({ start, end }, before, after) => {
@@ -152,6 +157,10 @@ export function guardLoops(acorn, code, sourceType, firstLine = 1) {
     insert(end, after, start);
   };
   for (const node of nodesOf(tree)) {
+    if (/^(VariableDeclarator|(Function|Class)Declaration)$/.test(node.type) && node.id?.name && declared.get(node.id.name)?.inside !== '') {
+      const inside = !outermost.has(node) ? 'part' : sourceType === 'module' ? 'module' : '';
+      declared.set(node.id.name, { line: lineOf(node), inside });
+    }
     if (LOOPS.has(node.type)) {
       if (node.body.type === 'BlockStatement') insert(node.body.start + 1, `${guard(node)};`);
       else wrap(node.body, `{${guard(node)};`, '}');

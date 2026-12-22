@@ -44,7 +44,7 @@ export class SettingsDialog {
       h('section', null, h('label', null, h('h3', null, 'Instructions for every chat'), instructions)),
       h('section', null, h('h3', null, 'Web pages'),
         h('label.check', null, test, h('span', null, 'Test every page and have problems fixed')),
-        h('p.quiet', null, 'Each page is opened out of sight and tried for a few seconds. Fixing takes as long as writing the page again.')),
+        h('p.quiet', null, 'Each page is opened out of sight and tried for a few seconds. When something is wrong, the model needs more time to fix it.')),
       h('section', null, h('h3', null, 'Colours'), h('div.choices', { role: 'radiogroup', 'aria-label': 'Colours' }, themes)),
       h('section', null, h('h3', null, 'Chats'), this.#clearing(chats))));
     this.root.setAttribute('aria-labelledby', 'settings-title');

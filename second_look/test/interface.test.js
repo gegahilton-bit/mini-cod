@@ -43,6 +43,11 @@ test('the tag tells a passed, a fixed, a failed and a half-tested page apart', (
   assert.match(partly.more.join(' '), /cannot reach cdn\.example/);
   assert.equal(page({ state: 'untested' }).kind, 'none');
 
+  const unseen = page({ state: 'passed', unseen: true, fixed: [{ text: 'b' }] });
+  assert.equal(unseen.kind, 'partly', 'nobody knows whether the problem is gone');
+  assert.match(unseen.text, /never ran into your problem/);
+  assert.equal(unseen.more[0], 'Fixed: b');
+
   const notes = ['Nothing happens when “Buy” is clicked, because the page has no code for that.'];
   assert.ok(page({ state: 'failed', notes, problems: [{ text: 'a' }] }).more.includes(notes[0]));
   for (const [state, text] of [['passed', /no errors, 1 remark$/], ['fixed', /none left, 1 remark$/]]) {
@@ -53,8 +58,8 @@ test('the tag tells a passed, a fixed, a failed and a half-tested page apart', (
 });
 
 test('problems can be sent back to the model', () => {
-  assert.equal(askForFix([{ text: 'It broke', line: 3, code: 'x()' }]), 'The page has a problem:\n- It broke (line 3: `x()`)\n\nPlease fix it and write out the whole page again.');
-  assert.match(askForFix([{ text: 'One' }, { text: 'Two' }]), /some problems:\n- One\n- Two\n\nPlease fix them/);
+  assert.equal(askForFix([{ text: 'It broke', line: 3, code: 'x()' }]), 'The page has a problem:\n- It broke (line 3: `x()`)\n\nPlease say what causes it, and fix it.');
+  assert.match(askForFix([{ text: 'One' }, { text: 'Two' }]), /some problems:\n- One\n- Two\n\nPlease say what causes them, and fix them/);
   assert.match(askForFix([{ text: 'No line', code: 'x()' }]), /- No line \(`x\(\)`\)\n/);
 });
 
