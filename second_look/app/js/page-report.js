@@ -144,7 +144,7 @@ function whenItHappens(early) {
   if (early === undefined) return '';
   return early
     ? 'This happens as soon as the page opens.'
-    : 'This does not happen when the page opens, but later, while it is used. Look for what is different by then: a list may be at its end, or something may be gone from the page.';
+    : 'This does not happen when the page opens, but later, when something is clicked or a timer runs. Look for what may be different by then, such as a list that is at its end or an element that is gone from the page.';
 }
 
 /** What the model should know about an error, because it would have to search for it in the whole page. */
