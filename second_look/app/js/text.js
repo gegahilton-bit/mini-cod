@@ -107,19 +107,19 @@ function overlap(text, word) {
 }
 
 /**
- * True when a reply is stuck: the same passage at least 12 times over 2,400 characters,
- * or thousands of digits in a row. Small models can do this until something stops them.
+ * True when a reply is stuck: it says the same thing again and again, or writes thousands of digits in a
+ * row. Small models can do this until something stops them. The squares of a board and the rows of a map
+ * may repeat for longer than words, because they are often written out one by one.
  */
 export function isStuck(text) {
-  const span = 2400;
-  if (text.length < span) return false;
   if (/^\d{3000}$/.test(text.slice(-3000))) return true;
-  const end = text.length;
-  for (let period = 1; period <= span / 12; period++) {
-    let i = end - 1;
-    const stop = end - span;
-    while (i - period >= stop && text[i] === text[i - period]) i--;
-    if (i - period < stop) return true;
+  for (let period = 1; period <= 200; period++) {
+    let at = text.length;
+    while (at > period && text[at - 1] === text[at - 1 - period]) at--;
+    const length = text.length - at + period;
+    if (length < 2400) continue;
+    const passage = text.slice(-2 * period);
+    if (length >= (/<\/?[a-z]/i.test(passage) ? 9000 : /\p{L}/u.test(passage) ? 2400 : 5000)) return true;
   }
   return false;
 }

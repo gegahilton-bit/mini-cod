@@ -53,6 +53,13 @@ test('ordinary long replies are not called stuck', () => {
   assert.equal(isStuck(map.repeat(4)), false);
   assert.equal(isStuck('short '.repeat(20)), false);
   assert.equal(isStuck('-'.repeat(2000)), false);
+  // The squares of a sudoku and the rows of a map, one by one. But at some point it is enough.
+  const square = '      <input type="text" maxlength="1" class="cell" inputmode="numeric">\n';
+  const row = `  [1,${'0,'.repeat(38)}1],\n`;
+  for (const [line, fine, stuck] of [[square, 100, 200], [row, 32, 80], ['И снова то же самое.\n', 100, 130]]) {
+    for (let n = 1; n <= fine; n++) assert.equal(isStuck(`Here it is:\n${line.repeat(n)}`), false, `${n} times ${line}`);
+    assert.equal(isStuck(line.repeat(stuck)), true, line);
+  }
 });
 
 test('fenced code is found with its position', () => {

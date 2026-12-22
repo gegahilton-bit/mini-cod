@@ -411,6 +411,19 @@ test('a repair that is stopped or fails does not spoil the answer', async () => 
   assert.deepEqual([reply.status, reply.check.state, reply.check.repairError], ['done', 'failed', 'Used up']);
 });
 
+test('a repair that goes on and on is cut short, and what is complete by then still counts', async () => {
+  let written = 0;
+  const endless = function* (start) {
+    yield text(start);
+    for (; written < 100000; written++) yield text(`Or line ${written} may be the one. `);
+  };
+  const answers = [[text(block(page('BAD')))], endless(`${change('BAD', 'GOOD')}\n\n`)];
+  const engine = { async *chat() { yield* answers.shift(); } };
+  const reply = await ask(engine, { test: tester({ BAD: report('TypeError: a') }) });
+  assert.deepEqual([reply.check.state, answers.length], ['fixed', 0]);
+  assert.ok(written < 200, `${written} sentences`);
+});
+
 test('a big page is repaired without writing all of it, and one that is too big is reported', async () => {
   const words = (number) => Array.from({ length: number }, (none, index) => `<p>word ${index}</p>`).join('\n');
   const engine = script([text(block(page(`BAD\n${words(1200)}`)))], [text('Hm.')], [text('Hm.')], [text(change('BAD', 'GOOD'))]);

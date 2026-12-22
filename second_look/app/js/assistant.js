@@ -187,7 +187,7 @@ async function write(reply, { messages, room, tools, run, onChange, ...talk }) {
 }
 
 /** Listens to one turn of the model and adds what it says to `into.parts`. */
-async function listen({ engine, model, messages, tools, think, context, room, signal, pause, onChange, into }) {
+async function listen({ engine, model, messages, tools, think, context, room, enough = Infinity, signal, pause, onChange, into }) {
   const turn = { text: '', thinking: '', calls: [], reason: 'stop', stuck: '' };
   const parts = {};
   const since = { text: 0, thinking: 0 };
@@ -230,6 +230,10 @@ async function listen({ engine, model, messages, tools, think, context, room, si
           turn.stuck = type;
           return turn; // Leaving the loop also tells the model to stop.
         }
+      }
+      if (turn.text.length > enough) {
+        turn.reason = 'length';
+        return turn;
       }
     }
   }
@@ -366,9 +370,11 @@ async function repair({ html, report }, { engine, model, think, context, request
     check.tooBig = true;
     return '';
   }
+  // A model that loses its way would go on until its memory is full. On a slow computer that can take an hour.
+  const enough = html.length * 1.5 + 4000;
   const scratch = { parts: [] };
   const turn = await listen({
-    engine, model, messages: wish.messages, tools: [], think, context, room: wish.room, signal, pause, into: scratch,
+    engine, model, messages: wish.messages, tools: [], think, context, room: wish.room, enough, signal, pause, into: scratch,
     onChange() {
       const written = scratch.parts.find((part) => part.type === 'text')?.text.length ?? 0;
       if (wish.form === 'page') check.progress = Math.min(0.99, written / html.length);
