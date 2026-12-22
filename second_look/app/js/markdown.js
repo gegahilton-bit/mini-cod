@@ -116,6 +116,7 @@ function draw(token) {
       link.replaceWith(...link.childNodes); // It led to a script or something else that is not a web page.
     }
   }
+  for (const box of block.querySelectorAll('input')) box.setAttribute('aria-label', box.checked ? 'Done' : 'Not done');
   for (const table of block.querySelectorAll('table')) {
     const scroller = h('div.table', { tabindex: 0, role: 'region', 'aria-label': 'Table' });
     table.replaceWith(scroller);

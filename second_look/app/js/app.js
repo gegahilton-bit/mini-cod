@@ -33,6 +33,7 @@ let computer = { memoryGB: 0, appleChip: false };
 
 // ---------------------------------------------------------------- the parts of the screen
 
+const heading = find('chat-title');
 const view = new ChatView(find('scroller'), find('jump'), {
   ask: (text) => send({ text, files: [], images: [] }),
   edit: editMessage,
@@ -178,6 +179,7 @@ function showBanner(error) {
 }
 
 function openSetup() {
+  sidebar.close();
   find('chat').hidden = true;
   setup.show({ connection: settings.connection, computer, canClose: Boolean(engine || heads.length) });
 }
@@ -242,6 +244,8 @@ function showState() {
   sidebar.show(heads, chat?.id, running.keys());
   composer.setBusy(running.has(chat?.id));
   document.title = chat ? `${chat.title} – Second Look` : 'Second Look';
+  heading.textContent = chat?.title ?? '';
+  heading.hidden = !chat; // The first screen has a heading of its own.
 }
 
 function newChat() {

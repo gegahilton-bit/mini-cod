@@ -30,8 +30,8 @@ export class Sidebar {
     document.getElementById('open-sidebar').addEventListener('click', () => this.open());
     document.getElementById('close-sidebar').addEventListener('click', () => this.close());
     document.getElementById('veil').addEventListener('click', () => this.close());
-    this.root.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && this.isOpen) this.close();
+    addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) this.close();
     });
     // Turning a tablet can make room for the list next to the chat. The chat must not stay out of reach then.
     addEventListener('resize', () => requestAnimationFrame(() => {

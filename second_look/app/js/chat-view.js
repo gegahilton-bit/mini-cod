@@ -44,8 +44,13 @@ export class ChatView {
     this.list.classList.toggle('is-empty', !chat);
     for (const message of chat?.messages ?? []) this.#add(message);
     this.#settling = Date.now() + 1500;
-    if (chat) this.toEnd();
-    else this.scroller.scrollTop = 0;
+    if (chat) {
+      this.toEnd();
+    } else {
+      this.#follow = false; // The first screen is read from the top.
+      this.scroller.scrollTop = 0;
+      this.#showJump();
+    }
   }
 
   /** Brings the view in line with the chat after messages were added or a reply has grown. */
