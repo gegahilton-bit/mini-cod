@@ -4,7 +4,7 @@
 // online service has reached a limit, a model on this computer carries on.
 
 import { withoutRounding } from './code-check.js';
-import { calculates, confirms, contradicts, fitsQuestion, hasInput } from './compare.js';
+import { calculates, confirms, contradicts, differs, fitsQuestion, hasInput, statesResult } from './compare.js';
 import { costOf, fitMessages, shorten, takeNewest } from './context.js';
 import { EngineError } from './engines.js';
 import { fenceLoosePage, findPage, loadParser, replaceFence } from './pages.js';
@@ -16,11 +16,12 @@ import { estimateTokens, findFences, isStuck, newId } from './text.js';
 const MOST_RUNS = 6;
 const MOST_ROUNDS = 10; // Including calls that could not be used, such as one for a tool that does not exist.
 const NO_MORE = 'No more code can be run. Answer with what is known.';
-const PROGRAMMER = 'You write short JavaScript programs that work out the answer to a question and print it with console.log. Write nothing but the code, in one ```javascript block. The program has to do all of the working out: never put a result into it yourself. Take the numbers from the question and do not make any up. If the question does not ask for a result that can be worked out, write only: no result';
+const PROGRAMMER = 'You write short JavaScript programs that work out the answer to a question and print it with console.log. Begin with the numbers or words of the question as variables, and do not make any up. The program has to do all of the working out: never put a result into it yourself. Write nothing but the code, in one ```javascript block. If there is nothing to work out, because the question asks for a fact, a price or a text, write only: no result';
 const MOST_PROGRAMS = 3; // The first one mostly settles it. If not, it takes two that agree.
 const LONGEST_PROGRAM = 3000; // Letters. Those for everyday sums have less than 1,000.
 const PROGRAM_ROOM = 2000; // Tokens, because some models cannot do without thinking.
 const LITTLE_CHAT = 1000; // Tokens. A question may be about what was said just before.
+const LONG_QUESTION = 2000; // Letters. Mostly a text or a file to work on.
 const REPAIRS = ['lines', 'functions', 'page']; // What the model is asked for, one after the other, until the page works.
 const LEAST_ROOM = 800; // Tokens to write with. Short answers and changed lines of a page rarely need more.
 const TOOL_COST = 320; // Tokens for the description of the tool, measured with Qwen 3.5.
@@ -117,7 +118,8 @@ export async function answer({ engine, model, think, history, instructions, cont
         const written = await write(reply, { ...current, messages, room, tools, run });
         if (written) await lookAgain(reply, { ...current, ...written, history: chat, tools, run });
       }, 'answer');
-      reply.mismatch = isOff(reply.parts, question);
+      reply.mismatch = isOff(reply.parts, question, contradicts);
+      if (!reply.mismatch && !reply.again && isOff(reply.parts, question, differs)) reply.again = 'undecided';
       if (test) await checkPage(reply, { request: asked, test, persist, signal, onChange });
     }
     reply.status = 'done';
@@ -279,10 +281,10 @@ function resultsOf(parts) {
   return parts.filter((part) => part.type === 'code' && part.ok && part.computed).map((part) => part.output);
 }
 
-/** True when an answer gives another result than the code that was run for it. */
-function isOff(parts, question) {
+/** True when an answer gives another result than the code that was run for it, as `contradicts` or `differs` sees it. */
+function isOff(parts, question, isOther) {
   const text = textOf({ parts });
-  return !hasPage(text) && contradicts(resultsOf(parts), text, question);
+  return !hasPage(text) && isOther(resultsOf(parts), text, question);
 }
 
 const hasPage = (text) => Boolean(findPage(fenceLoosePage(text)));
@@ -296,8 +298,9 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
   const question = history.at(-1).text;
   const first = reply.parts.findLast(({ type }) => type === 'text');
   const found = resultsOf(reply.parts);
-  const isInHead = !found.length && !hasPage(textOf(reply)) && calculates(textOf(reply));
-  if (!run || room < 2 * LEAST_ROOM || !hasInput(question) || !(isInHead || isOff(reply.parts, question))) return;
+  const said = found.length || hasPage(textOf(reply)) ? '' : textOf(reply); // Without the help of code.
+  const isInHead = calculates(said) || (question.length < LONG_QUESTION && statesResult(said, question));
+  if (!run || room < 2 * LEAST_ROOM || !hasInput(question) || !(isInHead || isOff(reply.parts, question, differs))) return;
 
   const recent = takeNewest(history, costOf(history.at(-1)) + LITTLE_CHAT).messages;
   const chat = recent.slice(0, -1).map(({ text }) => text).join('\n');
@@ -310,10 +313,10 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
     let agreed = null;
     let failed = null;
     for (let tries = 0; tries < MOST_PROGRAMS && !agreed; tries++) {
-      const program = await writeProgram({ ...talk, history: recent, room, run, failed });
-      const flaw = program && (await flawOf(program, question, chat));
-      if (!program || (flaw && failed)) break; // Two in a row that are of no use: there is nothing to work out, or the model cannot do it.
-      failed = flaw ? { code: program.code, flaw } : null;
+      const { words, program } = await writeProgram({ ...talk, history: recent, room, run, failed });
+      const flaw = words && (await flawOf(program, question, chat));
+      if (!words || (flaw && failed)) break; // Two in a row that are of no use: there is nothing to work out, or the model cannot do it.
+      failed = flaw ? { words, flaw } : null;
       if (failed) continue;
       if (![...reply.parts, ...programs].some(({ code }) => code === program.code)) programs.push(program);
       if (confirms(program.output, first.text, question)) return settle(first, 'confirmed');
@@ -322,7 +325,7 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
     }
     const wish = agreed && { role: 'user', text: `Your result is wrong. This code gives the right one:\n\`\`\`javascript\n${agreed.code}\n\`\`\`\nIt prints:\n${shorten(agreed.output, 500)}\n\nWrite the whole answer again with the right result, without a word about this check.` };
     const left = wish && room - costOf(wish);
-    if (left >= LEAST_ROOM && contradicts([agreed.output], first.text, question)) {
+    if (left >= LEAST_ROOM && differs([agreed.output], first.text, question)) {
       reply.activity = 'correcting';
       onChange();
       const second = { parts: [] };
@@ -337,30 +340,33 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
 }
 
 /**
- * Has the model write a program that answers the last question of `history`, and runs it. Returns the part with
- * the code, or nothing when there is none. `failed` is an earlier program and what was wrong with it. This is
- * asked for apart from the chat and without the tool: it confuses small models less, and Ollama does not have to
- * read a long chat again afterwards.
+ * Has the model write a program that answers the last question of `history`, and runs it. Returns its words, if
+ * they are of any use, and the part with the code, if there is some. `failed` are its words from before and what
+ * was wrong with them. This is asked for apart from the chat and without the tool: it confuses small models
+ * less, and Ollama does not have to read a long chat again afterwards.
  */
 async function writeProgram({ history, room, run, failed, ...talk }) {
   const messages = [{ role: 'system', text: PROGRAMMER }, ...history];
   if (failed) {
     messages.push(
-      { role: 'assistant', text: `\`\`\`javascript\n${failed.code}\n\`\`\`` },
-      { role: 'user', text: `${failed.flaw}\n\nWrite the whole program again. It has to work out the answer from the numbers in the question, and print it.` },
+      { role: 'assistant', text: failed.words },
+      { role: 'user', text: `${failed.flaw}\n\nWrite the whole program again. Begin with the numbers or words of the question as variables, have the code work out the answer from them, and print it.` },
     );
   }
   const turn = await listen({
     ...talk, think: false, messages, tools: [], room: Math.min(room, PROGRAM_ROOM), enough: LONGEST_PROGRAM, onChange() {}, into: { parts: [] },
   });
-  if (turn.reason === 'length' || turn.stuck || /\bno result\b/i.test(turn.text)) return null;
+  if (turn.reason === 'length' || turn.stuck || /\bno result\b/i.test(turn.text)) return {};
   const block = findFences(turn.text).find(({ lang, code }) => /^(js|javascript|mjs|node|)$/.test(lang) && code.trim());
   const code = block?.code.trim() ?? (turn.text.includes('console.log(') ? turn.text.trim() : '');
-  return code && { type: 'code', code, ...(await run(code, talk.signal)) };
+  if (!code) return { words: turn.text.trim() };
+  return { words: `\`\`\`javascript\n${code}\n\`\`\``, program: { type: 'code', code, ...(await run(code, talk.signal)) } };
 }
 
 /** What is wrong with a program that is to check a result, or nothing. */
-async function flawOf({ code, ok, computed, output }, question, chat) {
+async function flawOf(program, question, chat) {
+  if (!program) return 'There is no code in that.';
+  const { code, ok, computed, output } = program;
   if (!ok) return `It failed: ${shorten(output, 200)}`;
   if (!computed) return `It did not work anything out. It printed: ${shorten(output, 200)}`;
   return fitsQuestion(parseCode(await loadParser(), code), question, chat) ? '' : 'It has numbers of its own instead of those in the question.';

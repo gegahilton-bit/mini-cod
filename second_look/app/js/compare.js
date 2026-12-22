@@ -30,6 +30,13 @@ const DAYS = nameThem(7, (i) => new Date(2024, 8, 1 + i), { weekday: 'long' });
 const MONTHS = nameThem(12, (i) => new Date(2024, i, 1), { month: 'long' });
 for (const month of 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ')) MONTHS.set(month, [...MONTHS.keys()].findIndex((name) => name.startsWith(month)));
 
+// Small numbers as words, in the same languages. Left out are "dos", "due", "sei" and "once", which are everyday words in another one.
+const SPELLED = new Map([
+  '', 'one eins', 'two zwei deux dois duas twee', 'three drei trois tres tre três drie', 'four vier quatre cuatro quattro quatro', 'five fünf cinq cinco cinque vijf',
+  'six sechs seis zes', 'seven sieben sept siete sette sete zeven', 'eight acht huit ocho otto oito', 'nine neun neuf nueve nove negen', 'ten zehn dix diez dieci dez tien',
+  'eleven elf onze undici', 'twelve zwölf douze doce dodici doze twaalf',
+].flatMap((words, number) => words.split(' ').map((word) => [word, number])));
+
 // Roots, multiples of π, and sizes put together from two units, such as 5 feet 11 inches.
 const UNCLEAR = /[π√]|\\(pi|sqrt)\b|\d\s?['′’]\s?\d\d?\s?["″”]|\d\s?(feet|foot|ft|yards?|miles?|stone|pounds?|lbs?|dollars?|euros?|cups?|gallons?|quarts?|pints?|k?m|kg|l)\b\.?(,|\s|and)*\d/i;
 
@@ -94,7 +101,9 @@ function looksSame(one, other) {
  * not end with what that said instead.
  */
 export function confirms(output, answer, question, before = '') {
-  const [printed, given, asked, earlier] = [withoutRounding(output), withoutListNumbers(withoutCode(answer)), question, withoutListNumbers(withoutCode(before))].map(plain);
+  const [printed, asked] = [withoutRounding(output), question].map(plain);
+  const earlier = proseOf(before);
+  let given = proseOf(answer);
   const explained = output.match(/\(In get(Day|Month)\(\), .+?\.\)/g) ?? []; // Added by code-check.js. The names count, not the numbers.
   const known = resultsIn([asked, ...explained.map((note) => note.replace(/\p{L}/gu, ''))].join('\n'));
   const isWritten = ({ written }) => written.every((one) => known.some((other) => other.written.includes(one)));
@@ -107,6 +116,7 @@ export function confirms(output, answer, question, before = '') {
 
   const isResult = (one) => results.some((other) => agree(one, other));
   const saidIn = (text) => resultsIn(text).filter((one) => !isWritten(one) && (isResult(one) || !isMeant(one)));
+  if (!saidIn(given).length) given = inDigits(given);
 
   // "The 40 cm pizza is cheaper" says nothing new. It is a choice, and the code has to make the same one.
   const choiceOf = (parts, find) => {
@@ -136,6 +146,34 @@ export function confirms(output, answer, question, before = '') {
 const boldIn = (text) => [...text.matchAll(/\*\*(.+?)\*\*/g)].map(([, part]) => part);
 const EQUALS = /[=≈]|\\approx\b/;
 
+/**
+ * True when an answer seems to have another result than code, also when that is a single digit. This is a reason
+ * to look again, and to say that nothing is confirmed. To tell someone that an answer is wrong takes `contradicts`.
+ */
+export function differs(outputs, answer, question) {
+  if (contradicts(outputs, answer, question)) return true;
+  const [result, ...more] = resultsIn(plain(withoutRounding(outputs.join('\n'))));
+  if (more.length || result?.kind !== 'number' || !result.written.every((one) => Number.isInteger(one) && Math.abs(one) < 10)) return false;
+  const said = resultsIn(inDigits(proseOf(answer)).replace(/\d+(?:, \d+)+(?:,? (?:and|or|und|oder|et|ou|y|o|e|en) \d+)?/g, ' ')); // Without lists, such as the places of a letter: 3, 5, 7 and 9.
+  return said.some(isNewTo(question)) && !said.some((one) => agree(one, result));
+}
+
+/**
+ * True when an answer states a result: a number, day, date or time that is not in the question. In a long
+ * answer, models put it at the start, at the end or in bold. In a short one, it can be anywhere or be a word.
+ */
+export function statesResult(answer, question) {
+  const text = proseOf(answer);
+  const lines = text.split('\n').filter((line) => line.trim());
+  const isNews = (part = '') => resultsIn(part).some(isNewTo(question));
+  return [lines[0], lines.at(-1), ...boldIn(text)].some(isNews) || (text.length < 200 && isNews(inDigits(text)));
+}
+
+const isNewTo = (question) => {
+  const known = resultsIn(plain(question)).flatMap(({ written }) => written);
+  return ({ written }) => !written.every((one) => known.includes(one));
+};
+
 /** True when a text has a calculation in it, such as "28 × 1.35 = 37.80" or "Total = 28 × 1.35". Ranges, as in "2–3 cups = 600 ml", and 3 × 10^8 are none. */
 export function calculates(text) {
   const lines = plain(withoutCode(text)).replace(/`[^`\n]*`/g, '').replace(/(×|\*|·|\\times|\\cdot)\s*10\s*(\^|[⁻⁰¹²³⁴-⁹])/g, ' ').split('\n');
@@ -152,7 +190,9 @@ function resultsIn(text) {
     ...weekdays(text).map((day) => ({ kind: 'day', written: [day], means: [day] })),
     ...dates(text).map((date) => ({ kind: 'date', written: [date], means: [date] })),
   ];
-  const add = (written, means) => found.push({ kind: 'number', written: written.map(Number), means });
+  const add = (written, means, sign = 1) => found.push({
+    kind: 'number', written: written.map((one) => one * sign), means: means.map((one) => (typeof one === 'string' ? one : { ...one, value: one.value * sign })),
+  });
   let rest = withoutDates(text);
   for (const [all, hour, minute = 0] of rest.matchAll(TIME)) add([hour, minute], [...times(all), ...lengths('seconds', hour * 3600 + minute * 60, 60)]);
   rest = withoutTimes(rest);
@@ -160,8 +200,8 @@ function resultsIn(text) {
     add(written, means);
     rest = `${rest.slice(0, start)} ${rest.slice(end)}`;
   }
-  rest = rest.replace(/(\d+)\s*\/\s*(\d+)/g, (all, a, b) => {
-    add([a, b], [{ value: a / b, unit: 1e-9 }]);
+  rest = rest.replace(/(\d+)\s*\/\s*(\d+)/g, (all, a, b, index, whole) => {
+    add([a, b], [{ value: a / b, unit: 1e-9 }], signOf(whole, index));
     return ' ';
   });
   for (const { 0: all, 1: whole, 2: part, index } of rest.matchAll(NUMBER)) {
@@ -171,10 +211,13 @@ function resultsIn(text) {
     const after = rest.slice(index + all.length);
     if (new RegExp(`^${PERCENT}`, 'i').test(after)) means.push(...means.map(({ value, unit }) => ({ value: value / 100, unit: unit / 100 })));
     if (/^\s?(million(en|s)?|mio|millones|milioni)\b/i.test(after)) means.push(...means.map(({ value, unit }) => ({ value: value * 1e6, unit: unit * 1e6 })));
-    add(written, means);
+    add(written, means, signOf(rest, index));
   }
   return found;
 }
+
+/** -1 when the minus before a number belongs to it. In "12 - 7", "5–7" and a list with "- 7 apples" it does not. */
+const signOf = (text, index) => (/(?<![\p{L}\d)\]}%])(?<![\d)\]}%]\s)[-−–][$£€]?$/u.test(text.slice(Math.max(0, index - 4), index)) ? -1 : 1);
 
 /** A number, and how much its last digit is worth. */
 const measure = (whole, part = '') => ({ value: Number(`${whole.replace(/\D/g, '')}.${part}`), unit: 10 ** -part.length });
@@ -190,7 +233,7 @@ const isExactly = (one, other) => Math.abs(one.value - other.value) < Math.min(o
  */
 function isAbout(one, other) {
   const [off, unit] = [Math.abs(one.value - other.value), Math.max(one.unit, other.unit)];
-  const near = Math.min(one.near ?? 0.1, other.near ?? 0.1, unit === 1 ? 0.1 : 0.03) * Math.max(one.value, other.value);
+  const near = Math.min(one.near ?? 0.1, other.near ?? 0.1, unit === 1 ? 0.1 : 0.03) * Math.max(Math.abs(one.value), Math.abs(other.value));
   return off <= near * 1.000001 && (off <= unit * 0.500001 || (unit === 1 && off < 0.999999));
 }
 
@@ -210,8 +253,12 @@ const FACTORS = [
 ].flatMap((factor) => [factor, 1 / factor]);
 const SCALES = [1, 100, 1000, 1e6, 1e9].flatMap((scale) => [scale, 1 / scale]); // 15% is 0.15, and 2 million is 2,000,000.
 
-/** Whether a question has something to calculate with: a number, or words in quotation marks. */
-export const hasInput = (question) => /\d|(?<![\p{L}\d])["“”„«»‘'`](?=\S)[^"“”«»’'`\n]{2,}["“”«»’'`](?!\p{L})/u.test(question);
+// Words in quotation marks, and questions such as "How many r's are in strawberry?".
+const QUOTED = /(?<![\p{L}\d])["“”„«»‘'`](?=\S)[^"“”«»’'`\n]{2,}["“”«»’'`](?!\p{L})/u;
+const LETTERS = /(?<!\p{L})(\p{L}['’]s|letters?|vowels?|consonants?|buchstaben?|vokale?|lettres?|voyelles?|letras?|vocales|lettere|vocali|vogais|klinkers?)(?!\p{L})/iu;
+
+/** Whether a question has something to calculate with: a number, words in quotation marks, or letters to count. */
+export const hasInput = (question) => /\d/.test(question) || QUOTED.test(question) || LETTERS.test(question);
 
 /**
  * True when code works with the numbers or words of a question and has no numbers of its own making. A model
@@ -223,7 +270,10 @@ export function fitsQuestion(tree, question, chat = '') {
   const nodes = [...nodesOf(tree)];
   const literals = (nodes) => nodes.filter(({ type }) => type === 'Literal' || type === 'TemplateElement').map(({ value }) => value?.cooked ?? value);
   const dates = nodes.filter(({ type, callee }) => type === 'NewExpression' && callee.name === 'Date').flatMap((node) => node.arguments); // Often today, to have a time of day.
-  if (literals(nodes.filter((node) => !dates.includes(node))).some((value) => typeof value === 'number' && !isUsual(value) && !isPart(value, said))) return false;
+  const leaps = nodes.filter(({ operator, right }) => operator === '%' && right.value === 400).map(({ right }) => right); // Leap years go by 400.
+  const hasLetters = nodes.some(({ type, name }) => type === 'Identifier' && /charCode|codePoint/i.test(name)); // The numbers of 0 to z are 48 to 122.
+  const isInvented = (value) => typeof value === 'number' && !isUsual(value) && !(hasLetters && value >= 48 && value <= 122) && !isPart(value, said);
+  if (literals(nodes.filter((node) => !dates.includes(node) && !leaps.includes(node))).some(isInvented)) return false;
   if (asked.length && asked.every((number) => number >= 1900 && number < 2100)) return true; // February 2025 has 28 days, so code for that can do without the 2025.
   const words = squeeze(question);
   return literals(nodes).some((value) => (typeof value === 'number'
@@ -234,8 +284,12 @@ export function fitsQuestion(tree, question, chat = '') {
 const isUsual = (number) => (Number.isInteger(number) && number <= 12) || USUAL.has(number) || /^(10+|0\.0*1)$/.test(number)
   || Math.abs(number - new Date().getFullYear()) <= 5 || (!Number.isInteger(number) && isMade(number, FACTORS, 0.5));
 
-/** True for one of the numbers in `known`, and for what remains when a share is taken away or added: 15% less is 0.85 times as much. */
-const isPart = (number, known) => isMade(number, known) || (number < 2 && isMade(Math.abs(1 - number), known.map((one) => one / 100)));
+/**
+ * True for one of the numbers in `known`, and for what follows from it: 15% less is 0.85 times as much, and
+ * the search for the next prime after 113 starts at 114.
+ */
+const isPart = (number, known) => isMade(number, known) || (number < 2 && isMade(Math.abs(1 - number), known.map((one) => one / 100)))
+  || known.some((one) => Number.isInteger(one) && Math.abs(one - number) === 1);
 
 /** True when a number is one of `known`, or a hundred, a thousand or a million times as much or as little. It may be `off` by so much of its last digit. */
 const isMade = (number, known, off = 0.001) => {
@@ -265,6 +319,10 @@ function plain(text) {
 
 const withoutCode = (text) => text.replace(/```[\s\S]*?(```|$)/g, '');
 const withoutListNumbers = (text) => text.replace(/^\s*(#+\s*)?\d+[.)]\s/gm, '');
+const proseOf = (answer) => plain(withoutListNumbers(withoutCode(answer)));
+
+/** Writes small numbers in digits: "three" becomes 3. Those in "twenty-three", "treinta y tres" and "three hundred" are part of another number. */
+const inDigits = (text) => text.replace(/(?<![\p{L}\d-]|(?:ty|\d|\b(?:y|e|et|und|en)) )\p{L}+(?![\p{L}\d-]| (?:hundred|thousand|million|hundert|tausend|cents?|mille|mila|mil|honderd|duizend)\b)/gu, (word) => SPELLED.get(word.toLowerCase()) ?? word);
 const withoutTimes = (text) => text.replace(TIME, ' ');
 const without = (known, list) => list.filter((one) => !known.some((other) => Number(one) === Number(other)));
 

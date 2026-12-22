@@ -87,9 +87,10 @@ question ──► model ──► writes code? ──► sandbox runs it ──
   answers that do not agree with the code. The model then writes a program for the
   question without being shown its answer. If both give the same result, the answer
   stays. If not, it writes another program, and when two of them agree, it writes the
-  answer again with their result. A program with made-up numbers does not count. The
-  look takes one more request in most cases, and also works with models that cannot
-  call tools.
+  answer again with their result. If they do not, the answer stays, and the line under
+  it says that the code does not confirm it. A program with made-up numbers does not
+  count. The look takes one more request in most cases, and also works with models
+  that cannot call tools.
 * **Pages** run in two nested sandboxed frames. They cannot reach the app, your
   chats or your settings, and can load only a short list of well-known libraries,
   fonts and picture sites. Every loop, and every function that calls itself, gets a
@@ -117,6 +118,9 @@ question ──► model ──► writes code? ──► sandbox runs it ──
 
 ## Limits
 
+* The code that works out a result is written by the model as well, and can be wrong.
+  So can the second look: it is done by the same model, which can make the same
+  mistake twice.
 * A page that passes the test runs without errors, and its buttons have code behind
   them. That does not show that they do the right thing, or everything you asked
   for, and random play does not reach the last level of a game. Facts are never

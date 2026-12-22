@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as acorn from '../app/vendor/acorn.js';
-import { calculates, confirms, contradicts, fitsQuestion, hasInput } from '../app/js/compare.js';
+import { calculates, confirms, contradicts, differs, fitsQuestion, hasInput, statesResult } from '../app/js/compare.js';
 import { parseCode } from '../app/js/runner.js';
 
 const COST = 'How much is it?';
@@ -139,6 +139,11 @@ test('an answer that ends with the result of the code is confirmed, however it i
     ['1015', '3F7 is 1015 in decimal.', 'What is the hexadecimal number 3F7 in decimal?'],
     ['26.8', 'The average is 26.8.', 'What is the average of 14, 27, 33, 8 and 52?'],
     ['Prime factors: 7, 11, 13', '1001 = 7 × 11 × 13, so they are **7**, **11** and **13**.', 'What are the prime factors of 1001?'],
+    ['-7', '5 - 12 = -7', 'What is 5 - 12?'],
+    ['-5', 'The result is **−5**.', 'What is 5 - 10?'],
+    ['-12.5', 'Your account is at -£12.50.'],
+    ['8', '- 8 apples', 'I have 5 apples and get 3 more. How many do I have?'],
+    ['-0.5', 'That makes -1/2.'],
     ['4.5', 'You need 5 boxes.'],
     // A choice between what is in the question.
     ['the 40 cm pizza', 'The 40 cm pizza is cheaper.', PIZZAS],
@@ -217,6 +222,11 @@ test('an answer is not confirmed when its result is another one, or when it has 
     ['0.0127\n0.0111', '- 30 cm: £0.0127\n- 40 cm: £0.0111\n\nThe 30 cm pizza is cheaper.', PIZZAS],
     ['30 cm: £0.01\n40 cm: £0.01', '- 30 cm: £0.0127\n- 40 cm: £0.0111\n\nThe 40 cm pizza is cheaper.', PIZZAS],
     ['0.0111', 'The **40 cm** pizza is cheaper, at £0.0111.', PIZZAS],
+    // A minus counts.
+    ['-7', '5 - 12 = 7', 'What is 5 - 12?'],
+    ['7', '12 - 5 = -7', 'What is 12 - 5?'],
+    ['-5', '5 - 10 = 5', 'What is 5 - 10?'],
+    ['-12.5', 'Your account is at £12.50.'],
     // Small numbers are far apart.
     ['2.1', 'You need 3 boxes.'],
     ['0.3', 'It is 0.34.'],
@@ -266,6 +276,39 @@ test('a calculation in an answer is noticed', () => {
   ]) assert.equal(calculates(text), false, text);
 });
 
+test('a small number may be written as a word', () => {
+  const LETTERS = "How many r's are in strawberry?";
+  for (const [output, answer, question = LETTERS] of [
+    ['3', 'There are three.'], ['3', 'There are **three** r\'s in "strawberry".'], ['3', 'Drei.'], ['3', 'Il y en a trois.'], ['3', 'Hay tres.'], ['3', 'São três.'], ['1', 'Only one.', 'How many t are in strawberry?'],
+  ]) assert.equal(confirms(output, answer, question), true, `${output} | ${answer}`);
+  for (const [output, answer, question = LETTERS] of [
+    ['3', 'There are two.'], ['3', 'There are twenty-three.'], ['3', 'There are twenty three.'], ['3', 'Hay treinta y tres.'], ['3', 'About three hundred.'], ['3', 'There are 2, not three.'], ['2', 'The payment is due.'],
+  ]) assert.equal(confirms(output, answer, question), false, `${output} | ${answer}`);
+
+  // Before an answer is written again. A single digit is no reason to call it wrong in front of someone.
+  for (const [output, answer, question = LETTERS] of [
+    ['6', 'It appears 5 times: 3 times in the first word and 2 times in the second.', 'How often is r in "strawberry raspberry"?'], ['3', 'There are two.'], ['3', 'There are 2.'], ['3', 'It is at 3, 8 and 9. So there are 2.'], ['3', 'The sum of 3, 4 is 8.'], ['37.8', 'They cost £38.70.', 'How much are 28 pens at £1.35?'],
+  ]) assert.equal(differs([output], answer, question), true, `${output} | ${answer}`);
+  for (const [output, answer, question = LETTERS] of [
+    ['3', 'There are three.'], ['3', 'One after the t and two at the end, so 3.'], ['3', 'I cannot count letters.'], ['3', 'One of the 3 is at the start, and 2 are at the end.'], ['3', 'Es sind mehrere, an den Stellen 3, 8 und 9.'], ['true', 'There are 2.'], ['3\n8', 'There are 2.'],
+  ]) assert.equal(differs([output], answer, question), false, `${output} | ${answer}`);
+  assert.equal(contradicts(['3'], 'There are 2.', LETTERS), false);
+});
+
+test('an answer that states a result is told apart from one that explains something', () => {
+  for (const [answer, question] of [
+    ['There are 3.', "How many r's are in strawberry?"], ['There are three.', "How many r's are in strawberry?"], ['It was a Friday.', 'What day was 20 July 1969?'], ['The flight lands at 6:15.', 'It leaves at 22:30 and takes 7 hours 45 minutes.'],
+    ['Let me see.\n\nThe years after that are not divisible by 400.\n\nThe next one is 2104.', 'What is the next leap year after 2096?'],
+    ['There are **46** primes below 200.\n\nThey start with the smallest one and end just below 200.', 'How many primes are below 200?'],
+    ['255 in binary is 11111111.', 'Write 255 in binary.'], ['Sure!\n\nThat makes 11.\n\nAnything else?', 'How many letters has "Mississippi"?'],
+  ]) assert.equal(statesResult(answer, question), true, answer);
+  for (const [answer, question] of [
+    ['A BMI of 24 is in the normal range.', 'What does a BMI of 24 mean?'], ['No, 2100 is not a leap year.', 'Is 2100 a leap year?'], ['', 'What is 5 + 5?'],
+    [`Here is a recipe for 4 people:\n\n1. Mix 200 g of flour with 300 ml of milk.\n2. ${'Stir it well. '.repeat(10)}\n3. Fry them for 2 minutes.\n\nEnjoy!`, 'How do I make pancakes for 4 people?'],
+    [`There were three reasons for that. ${'Banks had lent too much money. '.repeat(8)}`, 'Why was there a crisis in 2008?'],
+  ]) assert.equal(statesResult(answer, question), false, answer);
+});
+
 test('a program that works with the numbers of the question is told apart from one with a made-up example', () => {
   const fits = (code, question, chat) => fitsQuestion(parseCode(acorn, code), question, chat);
   const FUEL = 'A car uses 6.2 litres per 100 km. How much petrol do I need for 485 km?';
@@ -291,12 +334,18 @@ test('a program that works with the numbers of the question is told apart from o
     ['new Date(`2031-03-0${1}`).getDay()', 'What day is 1 March 2031?'],
     ['"strawberry".split("r").length - 1', 'How many times is the letter r in "strawberry"?'],
     ['parseInt("3F7", 16)', 'What is the hexadecimal number 3F7 in decimal?'],
+    ['[..."3F7"].reduce((sum, c) => sum * 16 + (c > "9" ? c.charCodeAt(0) - 55 : c - 0), 0)', 'What is the hexadecimal number 3F7 in decimal?'],
     ['[14, 27, 33, 8, 52].reduce((a, b) => a + b) / 5', 'What is the average of 14, 27, 33, 8 and 52?'],
     ['28 * 24 * 60', 'How many minutes are there in February 2025?'],
+    ['const y = 2023; (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28', 'How many days does February have in 2023?'],
+    ['let year = 2097; while (new Date(year, 2, 0).getDate() !== 29) year++; year', 'What is the next leap year after 2096?'],
+    ['let sum = 0; for (let i = 1; i < 201; i++) sum += i; sum', 'What is the sum of the numbers up to 200?'],
     ['1.35 * 28', 'And how much are 28?', 'A pen costs £1.35.'],
   ]) assert.equal(fits(code, question, chat), true, `${code} | ${question}`);
   for (const [code, question, chat] of [
     ['200 * 20 / 100', 'How do I work out 20% VAT?'],
+    ['55 * 20 / 100', 'How do I work out 20% VAT?'],
+    ['400 * 20 / 100', 'How do I work out 20% VAT?'],
     ['let sum = 0; for (let i = 0; i < 7; i++) sum += i; sum', 'Does it open at 10:00?'],
     ['(77 - 32) * 5 / 9', 'How do I convert Celsius to Fahrenheit?'],
     ['const area = (b, h) => b * h / 2; area(3, 4)', 'How do I calculate the area of a triangle?'],
@@ -306,6 +355,6 @@ test('a program that works with the numbers of the question is told apart from o
     ['1.35 * 28', 'And how much are they?', 'A pen costs £1.35. I need 28.'],
   ]) assert.equal(fits(code, question, chat), false, `${code} | ${question}`);
 
-  for (const question of ['What is 5 + 5?', 'How long is “strawberry”?', 'How many letters has "word"?', 'Wie lang ist „Straße“?', 'Wie viele e hat »Beere«?', "What is 'madam' backwards?", 'Count the letters of `banana`.']) assert.equal(hasInput(question), true, question);
+  for (const question of ['What is 5 + 5?', 'How long is “strawberry”?', 'How many letters has "word"?', 'Wie lang ist „Straße“?', 'Wie viele e hat »Beere«?', "What is 'madam' backwards?", 'Count the letters of `banana`.', "How many r's are in strawberry?", 'Wie viele Buchstaben hat Donaudampfschiff?']) assert.equal(hasInput(question), true, question);
   for (const question of ['How do I work out VAT?', "What's the point? It's nothing.", 'Explain the theorem of Pythagoras.']) assert.equal(hasInput(question), false, question);
 });

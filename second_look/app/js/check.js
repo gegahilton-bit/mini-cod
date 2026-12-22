@@ -18,7 +18,7 @@ export function describeCheck({ status, check, mismatch, again, parts }) {
     return { kind: 'fail', text: 'The answer gives a different result than the code', more: ['Open “Ran code” above and compare the two before you rely on the answer.'], problems: [] };
   }
   if (again === 'undecided') {
-    return { kind: 'partly', text: 'Checked with code, but without a clear result', more: ['The code above was written to check the answer, but it does not confirm it. Compare the two before you rely on the answer.'], problems: [] };
+    return { kind: 'partly', text: 'Code was run, but it does not confirm the answer', more: ['Open “Ran code” above and compare the two before you rely on the answer.'], problems: [] };
   }
   if (runs.some((run) => run.computed !== false)) {
     const more = [

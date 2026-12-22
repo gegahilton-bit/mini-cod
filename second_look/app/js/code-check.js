@@ -63,7 +63,7 @@ export function explainNumbers(tree, output) {
 const ROUNDING = 'the tiny rounding errors that computers make';
 
 /** Printed text without what was said about rounding, because that only repeats the results. */
-export const withoutRounding = (output) => output.replace(new RegExp(`\n\\([^\n]*, apart from ${ROUNDING}\\.\\)$`), '');
+export const withoutRounding = (output) => output.replace(new RegExp(`\n\\([^\n]*, apart from ${ROUNDING}\\.\\)$`, 'gm'), '');
 
 /** Whether code prints what a method such as getDay() returned, just as it is. */
 function prints(tree, method) {

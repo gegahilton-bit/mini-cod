@@ -637,7 +637,9 @@ test('a number with a tiny rounding error is printed as it is, and explained', (
     ['99.99999999999986', `(99.99999999999986 is 100, ${why}`],
     ['11.142857142857142', ''], ['17.166666666666668', ''], ['1628.8946267774416', ''], ['0.125', ''], ['1.0000000001', ''], ['3.141592653589793', ''],
   ]) assert.equal(explain(output), note, output);
-  assert.equal(withoutRounding(`0.30000000000000004\n${explain('0.30000000000000004')}`), '0.30000000000000004');
+  const noted = `0.30000000000000004\n${explain('0.30000000000000004')}`;
+  assert.equal(withoutRounding(noted), '0.30000000000000004');
+  assert.equal(withoutRounding(`${noted}\n7\n${noted}`), '0.30000000000000004\n7\n0.30000000000000004', 'of several programs');
 });
 
 test('code that printed nothing of use proves nothing', () => {
@@ -719,15 +721,15 @@ test('a result that was worked out without code is checked with a program', asyn
   assert.deepEqual(await pens([more, good, good, 'no result']), [3, 'done', false, 'undecided', 'code,text', more], 'not another result, but not confirmed');
 
   const [made, mixed] = ['200 * 1.5', '28 * 1.35 + 500'].map(program);
-  for (const [program, why] of [[made, 'It has numbers of its own instead of those in the question.'], [mixed, 'It has numbers of its own instead of those in the question.'],
+  for (const [program, why] of [[[text('It is 37.80.')], 'There is no code in that.'], [made, 'It has numbers of its own instead of those in the question.'], [mixed, 'It has numbers of its own instead of those in the question.'],
     [oops, 'It failed: ReferenceError: oops is not defined'], [empty, 'It did not work anything out. It printed: 38.7']]) {
     assert.deepEqual(await pens([right, program, good]), [3, 'done', false, 'confirmed', 'code,text', right]);
     const [question, before, wish] = requests[2].messages.slice(1);
     assert.deepEqual([question.text, before.role, before.text], ['How much are 28 pens at £1.35?', 'assistant', program[0].text]);
-    assert.equal(wish.text, `${why}\n\nWrite the whole program again. It has to work out the answer from the numbers in the question, and print it.`);
+    assert.equal(wish.text, `${why}\n\nWrite the whole program again. Begin with the numbers or words of the question as variables, have the code work out the answer from them, and print it.`);
   }
   for (const [what, count, ...turns] of [
-    ['nothing to work out', 2, 'no result'], ['no useful code', 3, oops, empty], ['made-up numbers', 3, made, made], ['nothing', 2, ''], ['words', 2, 'It is 37.80.'], ['code for nothing', 2, '```js\nconsole.log("no result");\n```'],
+    ['nothing to work out', 2, 'no result'], ['no useful code', 3, oops, empty], ['made-up numbers', 3, made, made], ['nothing', 2, ''], ['words', 3, 'It is 37.80.', 'As I said, it is 37.80.'], ['code for nothing', 2, '```js\nconsole.log("no result");\n```'],
     ['code without end', 2, [text('```js\n28 * 1.35;\n'), end('length')]], ['far too much code', 2, `\`\`\`js\n${Array.from({ length: 400 }, (_, i) => `28 * 1.35 + ${i};`).join('\n')}\n\`\`\``],
     ['no connection', 2, new EngineError('unreachable', 'Gone.')], ['a limit', 2, Object.assign(new EngineError('limit', 'Enough.'), { turnedDown: true })],
   ]) assert.deepEqual(await pens([wrong, ...turns]), [count, 'done', false, '', 'text', wrong], what);
@@ -741,9 +743,39 @@ test('a result that was worked out without code is checked with a program', asyn
   const long = [{ role: 'user', text: 'Tell me a story. '.repeat(400) }, { role: 'assistant', parts: [{ type: 'text', text: 'Once upon a time.' }] }, { role: 'user', text: 'How much are 28 pens at £1.35?' }];
   assert.deepEqual(await pens([right, good], { history: long }), [2, 'done', false, 'confirmed', 'code,text', right]);
   assert.deepEqual(requests.map(({ messages }) => messages.length), [4, 2], 'a long chat is not read again');
-  for (const said of ['They cost £37.80.', 'It opened in 1998, with 38 rooms.', `It works:\n\n${block(page('6 × 7 = 42'))}`, 'Use this:\n```js\nconst a = 6 * 7;\n```', 'Then `x = 3 * 4` is 12.']) {
+  for (const said of ['That depends on the shop.', '28 pens at £1.35 each. Shall I add the postage?', `It works:\n\n${block(page('6 × 7 = 42'))}`, 'Use this:\n```js\nconst a = 6 * 7;\n```']) {
     assert.deepEqual(await pens([said], { test: async () => report() }), [1, 'done', false, '', 'text', said], said);
   }
+});
+
+test('a count, day or number that is just stated is checked as well', async () => {
+  const count = (question, turns) => {
+    const engine = script(...turns.map((said) => (typeof said === 'string' ? [text(said)] : said)));
+    return ask(engine, { question, run: calculate }).then(({ mismatch, again, parts }) => [engine.requests.length, mismatch, again, parts.at(-1).text]);
+  };
+  const letters = program('"strawberry".split("r").length * 1 - 1');
+  const HOW_MANY = "How many r's are in strawberry?";
+  assert.deepEqual(await count(HOW_MANY, ['There are 3.', letters]), [2, false, 'confirmed', 'There are 3.']);
+  assert.deepEqual(await count(HOW_MANY, ['There are **three** of them.', letters]), [2, false, 'confirmed', 'There are **three** of them.']);
+  assert.deepEqual(await count(HOW_MANY, ['There are two.', letters, letters, 'There are 3.']), [4, false, 'corrected', 'There are 3.']);
+  assert.deepEqual(await count(HOW_MANY, ['There are 2.', letters, letters, 'There are three.']), [4, false, 'corrected', 'There are three.']);
+  assert.deepEqual(await count('How much are 28 pens at £1.35?', ['They cost £37.80.', program('28 * 1.35')]), [2, false, 'confirmed', 'They cost £37.80.']);
+  const sunday = program('["Sunday", "Monday"][new Date(1969, 6, 20).getDay() * 1]');
+  assert.deepEqual(await count('What day was 20 July 1969?', ['It was a Friday.', sunday, sunday, 'It was a Sunday.']), [4, false, 'corrected', 'It was a Sunday.']);
+  assert.deepEqual(await count('Who won the World Cup in 2014?', ['Germany won 1–0.', 'no result']), [2, false, '', 'Germany won 1–0.']);
+  const file = `How many lines are there?\n${'1,2,3\n'.repeat(400)}`;
+  assert.deepEqual(await count(file, ['There are 398 lines.']), [1, false, '', 'There are 398 lines.'], 'a long file is not read again for this');
+});
+
+test('an answer that ignores what its code printed is not called worked out', async () => {
+  const digits = (...turns) => {
+    const engine = script([call('[..."98765"].length * 0')], [text('It is 35 (9 + 8 + 7 + 6 + 5).')], ...turns);
+    return ask(engine, { question: 'What is the sum of the digits of 98765?', run: calculate }).then(({ mismatch, again, parts }) => [engine.requests.length, mismatch, again, parts.at(-1).text]);
+  };
+  const said = 'It is 35 (9 + 8 + 7 + 6 + 5).';
+  assert.deepEqual(await digits(program('[..."98765"].reduce((sum, digit) => sum + digit * 1, 0)')), [3, false, 'confirmed', said]);
+  assert.deepEqual(await digits([text('no result')]), [3, false, 'undecided', said], 'the code printed 0');
+  assert.deepEqual(await digits(new EngineError('unreachable', 'Gone.')), [3, false, 'undecided', said]);
 });
 
 test('a check can be stopped, and is left out when the answer is a page or not complete', async () => {
