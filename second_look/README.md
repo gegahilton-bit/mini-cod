@@ -128,6 +128,25 @@ question ──► model ──► writes code? ──► sandbox runs it ──
 * **It counts only if it helps.** The new version is tested like the first one, and
   the better of the two is kept. Hiding a dead button does not count as a repair.
 
+## What was measured
+
+Two small models answered 60 everyday questions about prices, times, units, dates and
+words, on a computer without a graphics card. The questions were written after the
+app was finished, and every answer was read by hand:
+
+| | `qwen3:1.7b` (1.1 GB) | `qwen3.5:4b` (3.4 GB) |
+|---|---|---|
+| Right without the app's help | 42 of 60 | 52 of 60 |
+| Right in the app | 46 of 60 | 57 of 60 |
+| Answers that the app marked as checked | 44, of which 5 were wrong | 56, of which 2 were wrong |
+| Answers that it did not mark as checked | 16, of which 9 were wrong | 4, of which 1 was wrong |
+| Pages and games with a mistake that the test found | 5 of 6 | 3 of 6 |
+
+The app helps more often than it harms, but it does both: 6 answers that the smaller
+model had right without it were wrong in the app, and 2 with the larger one.
+[`docs/benchmark.md`](docs/benchmark.md) has all questions, the wrong answers, the
+pages, and what was changed because of them.
+
 ## Limits
 
 * The code that works out a result is written by the model as well, and can be wrong.
