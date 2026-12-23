@@ -1,5 +1,6 @@
 // The line under an answer that says what was checked, and what was not.
 
+import { readable } from './code-check.js';
 import { describeTried } from './page-report.js';
 import { count, listOf } from './text.js';
 
@@ -10,32 +11,45 @@ const RUNS = 'This shows that the page runs, not that it does everything you ask
  * `kind` is 'pass', 'fail', 'partly' or 'none'. `more` has the details, one line each.
  * `problems` is what the model can be asked to fix. For a good page, these are remarks that may be nothing.
  */
-export function describeCheck({ status, check, mismatch, again, parts }) {
+export function describeCheck({ status, check, mismatch, again, was, parts }) {
   if (check) return describePage(check);
   if (status !== 'done') return null;
   const runs = parts.filter((part) => part.type === 'code' && part.ok);
-  if (mismatch) {
-    return { kind: 'fail', text: 'The answer gives a different result than the code', more: ['Open “Ran code” above and compare the two before you rely on the answer.'], problems: [] };
+  if (mismatch || again === 'undecided') {
+    const more = [resultOf(runs), 'Open “Ran code” above and compare the two before you rely on the answer.'].filter(Boolean);
+    return mismatch
+      ? { kind: 'fail', text: 'The answer gives a different result than the code', more, problems: [] }
+      : { kind: 'partly', text: 'Code was run, but it does not confirm the answer', more, problems: [] };
   }
-  if (again === 'undecided') {
-    return { kind: 'partly', text: 'Code was run, but it does not confirm the answer', more: ['Open “Ran code” above and compare the two before you rely on the answer.'], problems: [] };
+  if (again === 'concluded') {
+    const result = resultOf(runs);
+    const more = result ? [result, 'See whether the answer follows from that.'] : ['Open “Ran code” above and see whether the answer follows from it.'];
+    return { kind: 'partly', text: 'Worked out with code, but the conclusion is the model’s own', more, problems: [] };
   }
+  const before = was && `At first the answer said: “${was}”`;
   if (again === 'doubted') {
-    return { kind: 'partly', text: 'Worked out with code, but other code gave another result', more: ['Open “Ran code” above and see which one does what you asked for before you rely on the answer.'], problems: [] };
+    const more = [before, 'Open “Ran code” above and see which one does what you asked for before you rely on the answer.'];
+    return { kind: 'partly', text: 'Worked out with code, but other code gave another result', more: more.filter(Boolean), problems: [] };
   }
   if (runs.some((run) => run.computed !== false)) {
     const isSplit = runs.some(({ alone }) => alone);
     const more = [
       again === 'confirmed' && !isSplit && `The ${runs.length > 1 ? 'last code' : 'code'} above was written without looking at the answer, and both give the same result.`,
       again === 'confirmed' && isSplit && 'Two programs that were written without looking at the answer give the same result, but a third one gave another.',
-      again === 'corrected' && 'At first the answer gave another result than the code above, so the model wrote it again.',
+      again === 'corrected' && 'The code above gives another result, so the model wrote the answer again.',
       !again && 'The code above was run before the answer was given.',
       'Look the code over if a lot depends on it.',
     ];
-    return { kind: 'pass', text: 'Worked out with code', more: [more.filter(Boolean).join(' ')], problems: [] };
+    return { kind: 'pass', text: `Worked out with code${again === 'corrected' ? '. The first answer was different' : ''}`, more: [before, more.filter(Boolean).join(' ')].filter(Boolean), problems: [] };
   }
   const more = runs.length ? ['The code above only prints an answer the model already had, so it proves nothing.'] : [];
   return { kind: 'none', text: 'Not checked. Verify anything important.', more, problems: [] };
+}
+
+/** What the code gives in the end, if that is short, and if no other code gives something else. */
+function resultOf(runs) {
+  const result = readable(runs.findLast(({ computed }) => computed !== false)?.output ?? '');
+  return result && result.length <= 80 && !runs.some(({ alone }) => alone) ? `The code gives: ${result}` : '';
 }
 
 function describePage({ state, problems, notes = [], fixed, tried, outside, unsure, unseen, tooBig, repairStopped, repairError }) {

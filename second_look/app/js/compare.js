@@ -41,6 +41,7 @@ const SPELLED = new Map([
 
 // An answer that begins with yes or no, in the same languages, and code that prints nothing else.
 const VERDICT = /(?:^|\n\s*\n)[^\p{L}\d]*(?:(yes|ja|oui|s[iíì]|sim|true)|no|nein|non|não|nee|false)(?![\p{L}\d])/iu;
+const PRINTED_VERDICT = /(?<![\p{L}\d])(?:(yes|true)|no|false)[\s.!)]*$/iu; // At the end of a line.
 const NOT = /(?<!\p{L})(not|no|\p{L}+n['’]t|nicht|kein\p{L}*|pas|non|não|niet|geen)(?!\p{L})/iu;
 
 // Questions that want a yes or no, or someone: "Is £40 enough?" and "Who pays more?". But not "Can you add 3 and 4?", "Do 28 × 1.35 for me" or "Was kosten 28 Stifte?".
@@ -88,12 +89,18 @@ export function contradicts(outputs, answer, question) {
   return numbers(withoutTimes(withoutCode(text))).map(short).some((digits) => digits && !known.includes(digits));
 }
 
+// "About 5" and "1 million". Any other single digit is not a longer number, rounded.
+const ROUGH = new RegExp(String.raw`(?:(?<!\p{L})(?:about|around|approx\p{L}*|roughly|nearly|almost|circa|ca|etwa|rund|fast|knapp|ungefähr|environ|presque|casi|unos|aprox\p{L}*|quasi|cerca de|ongeveer|bijna)\.?|[≈~]|\\approx)\s*\d`
+  + String.raw`|\d\s?(?:k|hundred|thousand|tausend|mil(?:le|a)?|mio|mrd|\p{L}*(?:illi|ilio|ilia)\p{L}*)(?!\p{L})`, 'iu');
+
 function shareNumber(text, output, asked) {
-  const single = numbers(asked).filter((number) => /^\d$/.test(number)); // The 2 of "2 days" is not 2,005,200 rounded.
-  const these = [...without(single, numbers(text)), ...without(meant(asked), meant(text))];
+  const singleIn = (some) => numbers(some).filter((number) => /^\d$/.test(number));
+  const these = [...without(singleIn(asked), numbers(text)), ...without(meant(asked), meant(text))];
   const those = [...numbers(output), ...meant(output)];
   const whole = those.filter((one) => /\d\.\d/.test(one)).flatMap((one) => [Math.floor(one), Math.ceil(one)]); // 17.17 boxes may be 18, or 17.
-  if (these.some((one) => whole.includes(Number(one)) || those.some((other) => looksSame(one, other)))) return true;
+  if (these.some((one) => whole.includes(Number(one)))) return true;
+  const long = ROUGH.test(text) ? these : without(singleIn(text), these); // The 1 of "1st" is not 102, rounded.
+  if (long.some((one) => those.some((other) => looksSame(one, other)))) return true;
   const parts = pieces(output).map(short); // "120,345" may also be two numbers.
   return pieces(text).some((piece) => parts.includes(short(piece)));
 }
@@ -225,6 +232,32 @@ export const makesChoice = (answer, question) => (isChoice(plain(question)) ? Bo
 /** Whether an answer comes down to words, such as yes, no or a name. Its numbers can be right then, and still the answer wrong. */
 export const isInWords = (answer, question) => VERDICT.test(answer) || FOR_WORDS.test(question) || (WHICH_ONE.test(question) && !isChoice(plain(question)));
 
+/**
+ * True when an answer comes down to words that the code has not printed: a yes or no, a name, or one of two offers.
+ * Its numbers can be right then, and still the answer wrong, as in "No, 5 hours are not enough: it takes 4.8 hours."
+ */
+export function concludes(outputs, answer, question) {
+  const output = plain(withoutRounding(outputs.at(-1) ?? '')).trim();
+  if (!output) return false;
+  if (isChoice(plain(question))) {
+    const [pick, made] = picksIn([proseOf(answer), output], plain(question));
+    return !made || Boolean(pick && pick.option !== made.option);
+  }
+  if (!isInWords(answer, question)) return false;
+  const line = output.split('\n').findLast((one) => PRINTED_VERDICT.test(one));
+  if (!line) {
+    const [printed, given] = [output, plain(answer)].map(weekdays);
+    const isDay = new Set(printed).size === 1 && given.includes(printed[0]);
+    return !isDay && !(/^\p{L}+$/u.test(output) && answer.toLowerCase().includes(output.toLowerCase()));
+  }
+  // "Enough: true" and "isPrime false" are about the question. "Divisible by 7: true" does not say whether a number is prime.
+  const label = line.replace(PRINTED_VERDICT, '').replace(/(?<=\p{Ll})(?=\p{Lu})/gu, ' ').toLowerCase().match(/\p{L}{4,}/gu) ?? [];
+  if (label.length && !label.some((word) => /^(answer|result)$/.test(word) || question.toLowerCase().includes(word.slice(0, 5)))) return true;
+  const said = answer.match(VERDICT);
+  const isYes = said ? Boolean(said[1]) : !NOT.test(proseOf(answer).split(/\n|[.!?;](?=\s|$)/).findLast((one) => /\p{L}/u.test(one)) ?? '');
+  return isYes !== Boolean(line.match(PRINTED_VERDICT)[1]);
+}
+
 /** True when an answer begins with yes and code printed false, or the other way round. */
 export function opposes(outputs, answer) {
   const output = withoutRounding(outputs.at(-1) ?? '');
@@ -287,6 +320,14 @@ export function hasOneResult(answer, question) {
   const text = proseOf(answer);
   const [last] = [text, inDigits(text)].map((all) => all.split('\n').findLast((line) => resultsIn(line).some(isNewTo(question)))).filter(Boolean);
   return Boolean(last) && !/^\s*\|.+\|\s*$/m.test(text) && !/^\s*[-*+•]\s/.test(last) && !(last.match(LIST) ?? []).some((list) => list.match(/\d+(?:\.\d+)?/g).length > 3);
+}
+
+/** The last line of an answer that has a result in it, or else its last line. Without the signs for bold text, formulas and lists, and not too long. */
+export function resultLine(answer, question) {
+  const lines = withoutListNumbers(withoutCode(answer)).split('\n').filter((line) => /[\p{L}\d]/u.test(line));
+  const line = lines.findLast((one) => resultsIn(plain(one)).some(isNewTo(question))) ?? lines.at(-1) ?? '';
+  const words = line.replace(/^\s*[-+*•>]\s|\\[a-z]+|[*`$#{}\\]/gi, '').replace(/\s+/g, ' ').trim();
+  return words.length > 160 ? `…${words.slice(-160)}` : words;
 }
 
 const isNewTo = (question) => {

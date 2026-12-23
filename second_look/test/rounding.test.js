@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import vm from 'node:vm';
-import { rounds, useRounding } from '../app/js/rounding.js';
-import { explainRounding, withoutCorrections, withoutRounding } from '../app/js/code-check.js';
+import { exactly, rounds, useRounding } from '../app/js/rounding.js';
+import { explainRounding, readable, withoutCorrections, withoutRounding } from '../app/js/code-check.js';
+import { confirms } from '../app/js/compare.js';
 
 /** Runs code as the sandbox does. Returns the result, and what JavaScript would have given instead. */
 function run(code) {
@@ -50,4 +51,22 @@ test('it is only used where code rounds, and is told apart from the result', () 
   const other = '(0.30000000000000004 is 0.3, apart from the tiny rounding errors that computers make.)';
   assert.equal(withoutCorrections(`168\n${other}\n${note}`), `168\n${other}`);
   assert.equal(withoutRounding(`168\n${other}\n${note}`), '168');
+});
+
+test('a number is exact when the code does not round it', () => {
+  const question = 'How long does it take to drive 215 km at 86 km/h?';
+  for (const [code, output, right, wrong] of [
+    ['215 / 86', '2.5', 'It takes 2.5 hours.', 'It takes about 2.51 hours.'],
+    ['215 / 86 * 60', '150', 'It takes 2 hours and 30 minutes.', 'It takes about 2.51 hours.'],
+    ['-(215 / 86)', '-2.5', 'That makes -2.50.', 'That makes -2.52.'],
+  ]) assert.deepEqual([right, wrong].map((answer) => confirms(exactly({ code, output }), answer, question)), [true, false], code);
+  for (const code of ['(215 / 85.7).toFixed(1)', 'Math.round(215 / 85.7 * 10) / 10', '(215 / 85.7).toPrecision(2)', '(215 / 85.7).toLocaleString("en", { maximumFractionDigits: 1 })']) {
+    assert.equal(confirms(exactly({ code, output: '2.5' }), 'It takes about 2.51 hours.', question), true, code);
+  }
+  for (const output of ['', 'Tuesday', '15:30', '2.5 hours', '2028-01-16', '3, 5, 7', '1e+21', '2.5\n3.5']) assert.equal(exactly({ code: '215 / 86', output }), output);
+});
+
+test('results are shown to people without the errors of computers', () => {
+  const note = '(16.529999999999998 is 16.53, apart from the tiny rounding errors that computers make.)';
+  for (const [output, shown] of [[`16.529999999999998\n${note}`, '16.53'], ['0.1388888888888889', '0.1388888888888889'], ['Area: 5\nTotal: 37.80', 'Area: 5 Total: 37.80'], ['', '']]) assert.equal(readable(output), shown);
 });

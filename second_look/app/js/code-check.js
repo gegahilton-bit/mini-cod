@@ -53,13 +53,18 @@ export function explainNumbers(tree, output) {
     const known = [...new Set(output.match(/(?<![\d.,:/-])\d{1,2}(?![\d.,:/-]*\d)/g))].filter((number) => names[number]);
     return known.length ? `(In get${part}(), ${known.map((number) => `${number} is ${names[number]}`).join(', ')}.)` : '';
   });
-  const tails = [...new Set(output.match(/(?<![\w.])\d+\.\d{9,}(?![\w.])/g))]
-    .map((number) => [number, String(Number(Number(number).toPrecision(13)))])
-    .filter(([number, short]) => number.length - short.length > 6)
-    .slice(0, 5).map(([number, short]) => `${number} is ${short}`);
+  const tails = [...new Set(output.match(LONG_NUMBER))]
+    .filter((number) => withoutTail(number) !== number)
+    .slice(0, 5).map((number) => `${number} is ${withoutTail(number)}`);
   return [...named, tails.length && `(${tails.join(', ')}, apart from ${ROUNDING}.)`].filter(Boolean).join('\n');
 }
 
+const LONG_NUMBER = /(?<![\w.])\d+\.\d{9,}(?![\w.])/g;
+/** 0.3 for 0.30000000000000004, and other numbers just as they are. */
+const withoutTail = (number) => {
+  const short = String(Number(Number(number).toPrecision(13)));
+  return number.length - short.length > 6 ? short : number;
+};
 const ROUNDING = 'the tiny rounding errors that computers make';
 
 /** What to know about the results that rounding.js has put right. */
@@ -73,6 +78,8 @@ const without = (output, words) => output.replace(new RegExp(`\n\\([^\n]*${words
 export const withoutCorrections = (output) => without(output, 'because of');
 /** Printed text without all that was said about rounding, because the rest only repeats the results. */
 export const withoutRounding = (output) => without(withoutCorrections(output), 'apart from');
+/** Printed text for people, on one line: without what was said about rounding, and with 0.3 instead of 0.30000000000000004. */
+export const readable = (output) => withoutRounding(output).replace(LONG_NUMBER, withoutTail).replace(/\s+/g, ' ').trim();
 
 /** Whether code prints what a method such as getDay() returned, just as it is. */
 function prints(tree, method) {

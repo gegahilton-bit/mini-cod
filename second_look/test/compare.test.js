@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as acorn from '../app/vendor/acorn.js';
-import { calculates, canCompare, confirms, contradicts, differs, fitsQuestion, hasInput, hasOneResult, isInWords, makesChoice, opposes, statesResult } from '../app/js/compare.js';
+import { calculates, canCompare, concludes, confirms, contradicts, differs, fitsQuestion, hasInput, hasOneResult, isInWords, makesChoice, opposes, resultLine, statesResult } from '../app/js/compare.js';
 import { parseCode } from '../app/js/runner.js';
 
 const COST = 'How much is it?';
@@ -29,6 +29,7 @@ test('an answer that says something else than the code is found', () => {
     ['3199.97', 'There will be £3,217.34 after 6 years.', 'I put £2,500 in an account paying 4.2% a year. How much is there after 6 years?'],
     ['2005200', 'There are 1,999,200 seconds in 3 weeks, 2 days, and 5 hours.', 'How many seconds are there in 3 weeks, 2 days and 5 hours?'],
     ['3076.8037383177572', '987654/321 = 3,077.778', 'What is 987654 divided by 321, to 3 decimal places?'],
+    ['102', 'Le 30 avril est le 1er jour, donc cela fait 59 jours.', 'Combien de jours y a-t-il entre le 3 avril et le 14 juillet ?'], // The 1 is not 102 rounded.
     // Lengths of time.
     ['5400', 'It takes about 5 hours.'],
     ['135', 'It takes 2 hours and 5 minutes.', TIME],
@@ -101,6 +102,9 @@ test('an answer that writes the result of the code in another way is not accused
     ['599', 'That is 1 year, 7 months and 19 days.', TIME],
     ['2005200', 'There are 2,005,200 seconds in 3 weeks, 2 days and 5 hours.', 'How many seconds are there in 3 weeks, 2 days and 5 hours?'],
     ['2005200', 'There are about 2 million.', 'How many seconds are there in 3 weeks, 2 days and 5 hours?'],
+    ['1020000', 'It has 1 million people.', 'How many people live there?'],
+    ['1020', 'That is about 1 km.', 'How far is it?'],
+    ['4980', 'Das sind ca. 5 Kilo.', 'Wie schwer ist es?'],
     ['0.125', 'It is 0.125.', 'What is 1/8 as a decimal?'],
     ['8100', 'Es dauert 2 Stunden und 15 Minuten.', 'Wie lange dauert es?'],
     ['135', 'Cela prend 2 heures et 15 minutes.', 'Combien de temps ?'],
@@ -363,6 +367,13 @@ test('what JavaScript would have printed without a correction is not taken for a
   assert.equal(opposes([note('true')], 'No, it is not.'), true);
 });
 
+test('the result of an answer can be told in one line', () => {
+  for (const [text, line] of [
+    ['First, 28 × 1.35 is worked out.\n\n**It is £37.80.**', 'It is £37.80.'], ['1. **Total:** £37.80\n\nLet me know if you need more!', 'Total: £37.80'], ['$$\n\\boxed{37.80}\n$$', '37.80'], ['There are two.', 'There are two.'],
+    ['```js\n28 * 1.35\n```\nThat makes $37.80$ pounds.\n\n---', 'That makes 37.80 pounds.'], [`${'So '.repeat(100)}it is 37.80.`, `…${'So '.repeat(100).slice(-148)}it is 37.80.`], ['', ''],
+  ]) assert.equal(resultLine(text, COST), line, text);
+});
+
 test('answers that come down to yes, no or a name are noticed, and code that says the opposite', () => {
   for (const text of ['Yes, it is.', '**No**, 91 = 7 × 13.', '✅ Yes!', 'Ja, das ist so.', 'Nein.', 'Oui, bien sûr.', 'Sí, lo es.', 'Não.', 'I worked it out.\n\nNo, it is not.']) assert.equal(isInWords(text, COST), true, text);
   for (const text of ['It is 45.', 'Nobody knows.', 'Yesterday was a Friday.', 'Sicher ist das 45.', 'There is no result.', '']) assert.equal(isInWords(text, COST), false, text);
@@ -379,6 +390,26 @@ test('answers that come down to yes, no or a name are noticed, and code that say
   ]) assert.equal(opposes([output], text), false, `${output} | ${text}`);
   assert.equal(opposes([], 'Yes.'), false, 'nothing was run');
   assert.equal(opposes(['false', 'true'], 'Yes.'), false, 'the last run counts');
+});
+
+test('a conclusion that the code did not print is the model’s own', () => {
+  const DRIVE = 'Is 5 hours enough to drive 480 km at 100 km/h?';
+  const DAY = 'Was 9 November 1989 a Friday?';
+  const EARNS = 'Ann earns 5% of £64,000 and Ben 7% of £48,000. Who earns more?';
+  for (const [question, output, text] of [
+    [DRIVE, '4.8', 'No, 5 hours is not enough. It takes 4.8 hours.'], [DRIVE, '4.8', 'Yes, it only takes 4.8 hours.'], [DRIVE, 'enough: true', 'No, it is not.'],
+    [IS_PRIME, 'Divisible by 7: true', 'Yes, 91 is a prime number.'], [IS_PRIME, 'isPrime false', '91 is a prime number.'], [IS_PRIME, '7 13', '91 is not a prime number.'],
+    [DAY, 'Thursday', 'Yes, it was a Friday.'], [DAY, '4', 'No, it was a Thursday.'],
+    [EARNS, '3200 3360', 'Ben earns more.'], [EARNS, 'Ben', 'Ann earns more.'], [PIZZAS, '0.0085 0.0079', 'The 40 cm pizza is cheaper.'], [PIZZAS, '40 cm', 'The 30 cm pizza is cheaper.'],
+  ]) assert.equal(concludes([output], text, question), true, `${question} | ${output} | ${text}`);
+  for (const [question, output, text] of [
+    [DRIVE, 'enough: true', 'Yes, it is.'], [DRIVE, '4.8\nTrue', 'Yes, 4.8 hours is all it takes.'], [DRIVE, 'yes', '5 hours are enough.'],
+    [IS_PRIME, 'isPrime false', '91 is not a prime number.'], [IS_PRIME, 'Is 91 prime? false\nFactors of 91: 1 7 13 91', 'I will check it.\n\nNo, 91 is not a prime number.'], [IS_PRIME, 'Result: No.', 'No, 91 = 7 × 13.'],
+    [DAY, 'Thursday', 'No, it was a Thursday.'], [DAY, '4 (In getDay(), 4 is Thursday.)', 'No, 9 November 1989 was a Thursday.'],
+    [EARNS, 'Ben', '**Ben** earns more.'], [PIZZAS, '40 cm', 'The 40 cm pizza is cheaper.'], [PIZZAS, '40 cm', 'The second one is cheaper.'], [COST, '37.8', 'It is £37.80.'], [DRIVE, '', 'Yes.'],
+  ]) assert.equal(concludes([output], text, question), false, `${question} | ${output} | ${text}`);
+  assert.equal(concludes([], 'Yes.', DRIVE), false, 'nothing was run');
+  assert.equal(concludes(['4.8', 'true'], 'Yes.', DRIVE), false, 'the last run counts');
 });
 
 test('a calculation in an answer is noticed', () => {

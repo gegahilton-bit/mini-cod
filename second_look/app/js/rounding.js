@@ -3,6 +3,16 @@
 
 /** Whether code rounds numbers. */
 export const rounds = (code) => /\b(ceil|floor|trunc|round|toFixed)\b/.test(code);
+const ANY_ROUNDING = /\b(ceil|floor|trunc|f?round|toFixed|toPrecision|toLocaleString|NumberFormat|parseInt)\b|~~|\|\s*0\b|>>/;
+
+/**
+ * What a program printed, with its digits written out if it is one exact number: when a program does not round,
+ * 2.5 means 2.500000000000, and an answer of 2.51 is not the same.
+ */
+export function exactly({ code, output }) {
+  const [number, part] = output.trim().match(/^-?\d+(\.\d+)?$/) ?? [];
+  return !number || ANY_ROUNDING.test(code) ? output : `${number}${part ? '' : '.'}${'0'.repeat(12)}`;
+}
 
 /**
  * Makes rounding work as on paper. Returns what plain JavaScript would have given, and what it is now, for the first few

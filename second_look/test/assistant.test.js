@@ -668,6 +668,7 @@ test('an answer that differs from the code is checked with another program', asy
 
   const slip = await sum('It is 45.', program('7 * 6'), '**42**');
   assert.deepEqual(state(slip), [4, 'done', false, 'corrected', '', 'code,code,text', '**42**']);
+  assert.equal(slip.was, 'It is 45.', 'so that nobody has to wonder what was changed');
   const [, , wish, correction] = slip.requests;
   assert.match(wish.messages[0].text, /^You write short JavaScript programs .* write only: no result$/);
   assert.deepEqual(wish.messages.slice(1).map(({ role, text }) => [role, text]), [['user', 'How much is 6 times 7?']], 'it is not shown what was there before');
@@ -708,14 +709,16 @@ test('code can be wrong too, so its result is checked with another program', asy
   assert.deepEqual(await ask6times7('6 * 7', ['It is 42.', program('6 * 8'), program('7 * 6'), program('8 * 6')]), [5, false, 'doubted', 'code,code,code,code,text', 'It is 42.'], 'two against two');
   assert.deepEqual(await ask6times7('6 * 7', ['It is 42.', program('6 * 8'), program('6 * 9'), 'no result']), [5, false, 'doubted', 'code,code,code,text', 'It is 42.'], 'nothing is settled');
   assert.deepEqual(await ask6times7('6 * 7', ['It is 42.', 'no result']), [3, false, '', 'code,text', 'It is 42.']);
+  const drive = { question: 'How many hours is a drive of 215 km at 86 km/h?' };
+  assert.deepEqual(await ask6times7('86', ['It is 2.51.', program('215 / 86 * 1'), 'no result'], drive), [4, false, 'undecided', 'code,code,text', 'It is 2.51.'], '2.5 is exact here, not 2.51 rounded');
   const list = 'They are:\n\n- 42\n- 48';
   assert.deepEqual(await ask6times7('[6 * 7, 6 * 8]', [list], { question: 'How much are 6 times 7 and 6 times 8?' }), [2, false, '', 'code,text', list], 'lists hardly ever come out the same');
-  // Yes, no and words cannot be compared, so nothing is said about them. Only the opposite of what the code says is noticed.
+  // Yes, no and words cannot be confirmed by a number. The app says so, unless the code has printed them itself.
   const isMore = { question: 'Is 6 times 7 more than 40?' };
   assert.deepEqual(await ask6times7('6 * 7 > 40', ['Yes, it is.'], isMore), [2, false, '', 'code,text', 'Yes, it is.']);
   assert.deepEqual(await ask6times7('6 * 7 > 40', ['No, it is less.'], isMore), [2, false, 'undecided', 'code,text', 'No, it is less.']);
-  assert.deepEqual(await ask6times7('6 * 7', ['No, 42 is less.'], isMore), [2, false, '', 'code,text', 'No, 42 is less.'], 'the number is right, but the answer is wrong');
-  assert.deepEqual(await ask6times7('6 * 7', ['It is 42, which is less.'], isMore), [2, false, '', 'code,text', 'It is 42, which is less.']);
+  assert.deepEqual(await ask6times7('6 * 7', ['No, 42 is less.'], isMore), [2, false, 'concluded', 'code,text', 'No, 42 is less.'], 'the number is right, but the answer is wrong');
+  assert.deepEqual(await ask6times7('6 * 7', ['It is 42, which is less.'], isMore), [2, false, 'concluded', 'code,text', 'It is 42, which is less.']);
   assert.deepEqual(await ask6times7("'abc'.split('').reverse().join('').repeat(1 * 1)", ['cba'], { question: 'Spell "abc" backwards.' }), [2, false, '', 'code,text', 'cba']);
   // A choice is compared as well, as long as it is clear which one it is.
   const which = { question: 'Which is more, 6 times 7 or 5 times 8?' };

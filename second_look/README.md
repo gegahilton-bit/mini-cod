@@ -92,13 +92,14 @@ question ──► model ──► writes code? ──► sandbox runs it ──
   program for the question without being shown its answer. If both give the same
   result, the answer is confirmed. If not, it writes up to two more, and two have to
   agree: on the answer, or on another result, and then the model writes the answer
-  again with that. Otherwise the answer stays as it is, and the line under it tells
-  you that code does not confirm it, or that other code gave another result. A program
-  with made-up numbers does not count.
+  again with that. The line under it shows what it said before. Otherwise the answer
+  stays as it is, and the line under it tells you that code does not confirm it, or
+  that other code gave another result. A program with made-up numbers does not count.
 * **What it can compare** is a number, a day, a date, a time, or a choice such as "the
   40 cm pizza". A yes or no can be wrong even if its numbers are right, so it is never
-  called confirmed, and neither is an answer in words. Tables and long lists from code
-  are left out, because two programs hardly ever print the same one.
+  called confirmed, and neither is an answer in words. If the code only gave the numbers
+  for it, the line under the answer says that the conclusion is the model's own. Tables
+  and long lists are left out, because two programs hardly ever print the same one.
 * **What it costs** is one more request in most cases. Online, where only so many
   requests a day are free, a result from code is not checked again unless the answer
   says something else. The look also works with models that cannot call tools.

@@ -15,13 +15,22 @@ test('the tag under an answer only claims what was checked', () => {
   assert.equal(describeCheck({ ...plain, parts: [ran] }).kind, 'pass');
   assert.equal(describeCheck({ ...plain, parts: [ran], mismatch: true }).kind, 'fail', 'an answer that says something else than the code');
   assert.match(describeCheck({ ...plain, parts: [ran] }).more[0], /^The code above was run before the answer was given\. Look/);
-  assert.match(describeCheck({ ...plain, parts: [ran], again: 'corrected' }).more[0], /^At first .* so the model wrote it again\. Look/);
+  const corrected = describeCheck({ ...plain, parts: [ran], again: 'corrected', was: 'It is 45.' });
+  assert.deepEqual([corrected.text, ...corrected.more], ['Worked out with code. The first answer was different',
+    'At first the answer said: “It is 45.”', 'The code above gives another result, so the model wrote the answer again. Look the code over if a lot depends on it.']);
   assert.match(describeCheck({ ...plain, parts: [ran], again: 'confirmed' }).more[0], /^The code above was written without looking at the answer, and both give the same result\. Look/);
   assert.match(describeCheck({ ...plain, parts: [ran, ran], again: 'confirmed' }).more[0], /^The last code above was written without/);
   assert.match(describeCheck({ ...plain, parts: [{ ...ran, alone: true }, ran], again: 'confirmed' }).more[0], /^Two programs .* give the same result, but a third one gave another\. Look/);
   assert.equal(describeCheck({ ...plain, parts: [ran, ran], again: 'undecided' }).kind, 'partly', 'programs that do not confirm the answer');
   assert.equal(describeCheck({ ...plain, parts: [ran, ran], again: 'undecided', mismatch: true }).kind, 'fail');
+  const gives = (...outputs) => describeCheck({ ...plain, again: 'undecided', parts: outputs.map((one) => ({ ...ran, ...(typeof one === 'string' ? { output: one } : one) })) }).more[0];
+  assert.equal(gives('16.4', '16.529999999999998'), 'The code gives: 16.53', 'so that it can be seen without opening the code');
+  for (const outputs of [['42 and more. '.repeat(9)], [''], ['42', { output: '43', alone: true }], [{ output: '42', computed: false }]]) assert.match(gives(...outputs), /^Open “Ran code”/, 'too long, nothing, not agreed on, or not worked out');
   assert.equal(describeCheck({ ...plain, parts: [ran, ran], again: 'doubted' }).kind, 'partly', 'other code gave another result');
+  assert.deepEqual(['', 'It is 45.'].map((was) => describeCheck({ ...plain, parts: [ran, ran], again: 'doubted', was }).more.length), [1, 2]);
+  const concluded = (output) => describeCheck({ ...plain, again: 'concluded', parts: [{ ...ran, output }] });
+  assert.deepEqual([concluded('4.8').kind, ...concluded('4.8').more], ['partly', 'The code gives: 4.8', 'See whether the answer follows from that.'], 'a yes or no that the code did not give');
+  assert.match(concluded('42 and more. '.repeat(9)).more.join(), /^Open “Ran code” above and see whether the answer follows from it\.$/);
   assert.equal(describeCheck({ ...plain, parts: [{ ...ran, ok: false }] }).kind, 'none', 'code that failed proves nothing');
   const printed = describeCheck({ ...plain, parts: [{ ...ran, computed: false }] });
   assert.equal(printed.kind, 'none', 'code that only prints a finished answer proves nothing');

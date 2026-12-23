@@ -4,12 +4,13 @@
 // a model on this computer carries on.
 
 import { withoutRounding } from './code-check.js';
-import { calculates, canCompare, confirms, contradicts, differs, fitsQuestion, hasInput, hasOneResult, isInWords, makesChoice, opposes, statesResult } from './compare.js';
+import { calculates, canCompare, concludes, confirms, contradicts, differs, fitsQuestion, hasInput, hasOneResult, isInWords, makesChoice, opposes, resultLine, statesResult } from './compare.js';
 import { costOf, fitMessages, shorten, takeNewest } from './context.js';
 import { EngineError } from './engines.js';
 import { fenceLoosePage, findPage, loadParser, replaceFence } from './pages.js';
 import { chatPatiently, sleep } from './patience.js';
 import { askForRepair, isBetter, readRepair, withLosses, wordsOf } from './repair.js';
+import { exactly } from './rounding.js';
 import { TOOL, codeFrom, parseCode } from './runner.js';
 import { estimateTokens, findFences, isStuck, newId } from './text.js';
 
@@ -42,7 +43,7 @@ export function systemPrompt({ tools, instructions = '', now = new Date() }) {
 
 /** An empty reply, ready to be filled in. `parts` holds thinking, text and code runs in order. */
 export function newReply(model) {
-  return { id: newId(), role: 'assistant', model: model.name, parts: [], status: 'running', activity: 'waiting', check: null, mismatch: false, again: '', note: '', error: null, dropped: 0, seconds: 0 };
+  return { id: newId(), role: 'assistant', model: model.name, parts: [], status: 'running', activity: 'waiting', check: null, mismatch: false, again: '', was: '', note: '', error: null, dropped: 0, seconds: 0 };
 }
 
 export function textOf(message) {
@@ -120,7 +121,10 @@ export async function answer({ engine, model, think, history, instructions, cont
         if (written) await lookAgain(reply, { ...current, ...written, history: chat, tools, run });
       }, 'answer');
       reply.mismatch = isOff(reply.parts, question, contradicts);
-      if (!reply.mismatch && !reply.again && [differs, opposes].some((isOther) => isOff(reply.parts, question, isOther))) reply.again = 'undecided';
+      if (!reply.mismatch && !reply.again) {
+        if ([differs, opposes].some((isOther) => isOff(reply.parts, question, isOther))) reply.again = 'undecided';
+        else if (isOff(reply.parts, question, concludes)) reply.again = 'concluded';
+      }
       if (test) await checkPage(reply, { request: asked, test, persist, signal, onChange });
     }
     reply.status = 'done';
@@ -278,11 +282,11 @@ async function runCall(call, { results, most, reply, run, signal, onChange }) {
 // ---------------------------------------------------------------- checking
 
 /** What code printed that really worked something out. A program that is `alone` with its result says nothing against an answer. */
-function resultsOf(parts) {
-  return parts.filter((part) => part.type === 'code' && part.ok && part.computed && !part.alone).map((part) => part.output);
+function resultsOf(parts, read = (part) => part.output) {
+  return parts.filter((part) => part.type === 'code' && part.ok && part.computed && !part.alone).map(read);
 }
 
-/** True when an answer gives another result than the code that was run for it, as `contradicts` or `differs` sees it. */
+/** True when an answer does not go with the code that was run for it, as `contradicts`, `differs` or `concludes` sees it. */
 function isOff(parts, question, isOther) {
   const text = textOf({ parts });
   return !hasPage(text) && isOther(resultsOf(parts), text, question);
@@ -300,7 +304,7 @@ const hasPage = (text) => Boolean(findPage(fenceLoosePage(text)));
 async function lookAgain(reply, { history, messages, room, results, tools, run, limited, onChange, ...talk }) {
   const question = history.at(-1).text;
   const first = reply.parts.findLast(({ type }) => type === 'text');
-  const found = resultsOf(reply.parts);
+  const found = resultsOf(reply.parts, exactly);
   const said = hasPage(textOf(reply)) ? '' : textOf(reply);
   const isShort = question.length < LONG_QUESTION;
   const isPick = makesChoice(said, question);
@@ -330,7 +334,8 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
       failed = flaw ? { words, flaw } : null;
       if (failed) continue;
       if (![...reply.parts, ...programs].some(({ code }) => code === program.code)) programs.push(program);
-      if (confirms(program.output, first.text, question)) {
+      const result = exactly(program);
+      if (confirms(result, first.text, question)) {
         if (isInWords(first.text, question)) return;
         backing++;
         if (backing <= others.length) continue;
@@ -338,8 +343,8 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
         settle(first, 'confirmed');
         return;
       }
-      if (found.some((output) => confirms(output, withoutRounding(program.output), question))) agreed = program;
-      found.push(program.output);
+      if (found.some((other) => confirms(other, withoutRounding(result), question))) agreed = program;
+      found.push(result);
       others.push(program);
     }
     const wish = agreed && !backing && { role: 'user', text: `Your result is wrong. This code gives the right one:\n\`\`\`javascript\n${agreed.code}\n\`\`\`\nIt prints:\n${shorten(agreed.output, 500)}\n\nWrite the whole answer again with the right result, without a word about this check.` };
@@ -350,8 +355,9 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
       const second = { parts: [] };
       const done = await write(second, { ...talk, messages: [...messages, wish], room: left, tools, run, results, most: results.size + 1, onChange });
       const text = done && second.parts.findLast(({ type }) => type === 'text');
-      if (text && confirms(agreed.output, text.text, question, first.text)) {
+      if (text && confirms(exactly(agreed), text.text, question, first.text)) {
         settle(text, isBacked ? 'doubted' : 'corrected');
+        reply.was = resultLine(first.text, question);
         return;
       }
     }

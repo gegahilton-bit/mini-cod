@@ -226,12 +226,13 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
 
   test('code counts as a check only when it proves something', async () => {
     assert.match(await (await ask('Just guess')).locator('.tag').innerText(), /Not checked/);
-    assert.match(await (await ask('Let it differ')).locator('.tag').innerText(), /The answer gives a different result than the code/);
+    assert.match(await (await ask('Let it differ')).locator('.tag').innerText(), /The answer gives a different result than the code\s+The code gives: [\d.]+\s+Open “Ran code”/);
+    assert.match(await (await ask('Is the sum more than £30 each?')).locator('.tag').textContent(), /Worked out with code, but the conclusion is the model’s own\s*The code gives: 32\.26/);
   });
 
   test('sums that do not agree with the code, or were done without it, get a second look', async () => {
     const slip = await ask('Make a slip with 6 times 7');
-    assert.match(await slip.locator('.tag').textContent(), /Worked out with code.*At first the answer gave another result than the code above, so the model wrote it again/s);
+    assert.match(await slip.locator('.tag').textContent(), /Worked out with code.*At first the answer said: “The result is 45\.”.*The code above gives another result, so the model wrote the answer again/s);
     assert.equal(await slip.locator('.prose').innerText(), 'The result is 42.');
 
     const head = await ask('Do 28 times 1.35 in your head');
@@ -241,7 +242,7 @@ describe('the app in a browser', { skip: browser ? false : 'Playwright cannot be
     const wrong = await ask('Now miscount 28 times 1.35');
     assert.equal(await wrong.locator('.prose').innerText(), 'That is 28 × 1.35 = 37.80 in all.');
     await page.reload();
-    assert.match(await page.locator('.reply').last().textContent(), /37\.80 in all\.[\s\S]*so the model wrote it again/, 'it is still said after a reload');
+    assert.match(await page.locator('.reply').last().textContent(), /37\.80 in all\.[\s\S]*At first the answer said: “That is 28 × 1\.35 = 38\.70 in all\.”/, 'it is still said after a reload');
   });
 
   test('a broken page is found, sent back and shown fixed', async () => {
