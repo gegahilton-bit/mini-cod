@@ -718,6 +718,19 @@ ${code}
     assert.doesNotMatch(await page.title(), /hacked/);
   });
 
+  test('an answer that nobody could read does not stop the app', async () => {
+    const reply = await ask('Something nested');
+    const look = async () => {
+      assert.match(await reply.locator('.prose').innerText(), /^Here it comes\.\s+(?:> - ){50}/);
+      assert.equal(await reply.locator('.note').innerText(), 'The model began repeating itself, so it was stopped.');
+    };
+    await look();
+    await page.reload();
+    await page.waitForSelector('.message:last-child .message-actions');
+    await look();
+    assert.match(await (await ask('And now?')).innerText(), /You said: And now/);
+  });
+
   test('chats are kept, and a deleted one can be brought back', async () => {
     await ask('Remember the milk');
     await page.reload();

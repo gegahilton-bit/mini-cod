@@ -96,6 +96,25 @@ const markdown = new Marked({
   },
 });
 
+/** A block that shows Markdown as it is. It stands in for what is nested thousands of levels deep, which a model that got stuck can write. */
+const asItIs = (text) => ({ type: 'html', block: true, raw: text, text });
+
+function blocksIn(text) {
+  try {
+    return markdown.lexer(text);
+  } catch {
+    return Object.assign([asItIs(text)], { links: {} });
+  }
+}
+
+function htmlOf(token) {
+  try {
+    return markdown.parser([token]);
+  } catch {
+    return markdown.parser([asItIs(token.raw)]);
+  }
+}
+
 const CLEAN = {
   ALLOWED_TAGS: ['a', 'abbr', 'b', 'blockquote', 'br', 'cite', 'code', 'del', 'div', 'em', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'input', 'ins', 'kbd', 'li', 'mark', 'ol', 'p', 'pre', 'q', 's', 'samp', 'small', 'span', 'strong', 'sub', 'sup', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'u', 'ul', 'var', 'wbr'],
   ALLOWED_ATTR: ['align', 'checked', 'class', 'data-display', 'data-tex', 'disabled', 'href', 'start', 'title', 'type'],
@@ -107,7 +126,7 @@ const CLEAN = {
 
 function draw(token) {
   const block = h('div.block');
-  block.append(purifier.sanitize(markdown.parser([token]), CLEAN));
+  block.append(purifier.sanitize(htmlOf(token), CLEAN));
   for (const link of block.querySelectorAll('a')) {
     if (link.hasAttribute('href')) {
       link.target = '_blank';
@@ -144,7 +163,7 @@ export class MarkdownView {
 
   /** `done` is false while the text is still growing. */
   update(text, done = true) {
-    const all = markdown.lexer(text);
+    const all = blocksIn(text);
     // Links that are defined at the end change the text before them.
     if (done && Object.keys(all.links).length) this.#cut(0);
     const tokens = all.filter((token) => token.type !== 'space' && token.type !== 'def');

@@ -85,7 +85,7 @@ function reply({ messages, tools }) {
   if (isWrong(asked)) return [isSlip ? 'The result is **42**.' : /\bmiscount\b/i.test(question) ? 'That is 28 × 1.35 = 37.80 in all.' : 'The result is 45.'];
   if (last.role === 'tool') return [isSlip || /\bdiffer\b/i.test(question) ? 'The result is 45.' : `The result is ${last.content}.`];
   if (asked === 'Please write your answer now.') return ['']; // Asked for when the first answer was empty.
-  const word = /\b(sum|guess|head|miscount|differ|slip|markdown|page|broken|hopeless|late|dead|boxes|slow|think|untagged|fail|lost|cut|again|memory|empty|echo|picture)\b/i.exec(asked)?.[1].toLowerCase();
+  const word = /\b(sum|guess|head|miscount|differ|slip|markdown|nested|page|broken|hopeless|late|dead|boxes|slow|think|untagged|fail|lost|cut|again|memory|empty|echo|picture)\b/i.exec(asked)?.[1].toLowerCase();
   switch (word) {
     case 'sum': return tools ? runs('const a = 86.4 * 1.12 / 3;\nconsole.log(a.toFixed(2))') : ['About 32.'];
     case 'guess': return runs('console.log("Canberra");');
@@ -94,6 +94,7 @@ function reply({ messages, tools }) {
     case 'differ':
     case 'slip': return runs('console.log(6 * 7);');
     case 'markdown': return [MARKDOWN];
+    case 'nested': return ['Here it comes. ', `\n\n${'> - '.repeat(5000)}the end`];
     case 'page': return [`Here is the page:\n\n${fence(PAGES.good)}\n\nPress the button to count.`];
     case 'broken': return [`Here you go.\n\n${fence(PAGES.broken)}`];
     case 'hopeless': return [fence(PAGES.hopeless)];
