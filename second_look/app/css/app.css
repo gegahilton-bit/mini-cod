@@ -149,7 +149,8 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--ink); width: 1
 }
 .top { display: flex; align-items: center; gap: 0.5rem; padding: 0.625rem 1rem; }
 .chat { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.scroller { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* Holds the hidden headings between the messages. Without `relative`, they stretch the page, and searching for a word moves the whole app. */
+.scroller { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .messages { max-width: 48rem; margin: 0 auto; padding: 1rem 1.25rem 1.5rem; }
 .dock { container-type: inline-size; position: relative; width: 100%; max-width: 48rem; margin: 0 auto; padding: 0 1.25rem 0.75rem; }
 .jump { position: absolute; left: 50%; bottom: calc(100% + 0.5rem); z-index: 1; translate: -50%; box-shadow: 0 2px 10px rgb(0 0 0 / 0.15); }
@@ -343,7 +344,7 @@ math { font-size: 1.08em; }
 .page-test iframe { width: 100%; height: 100%; border: 0; }
 
 /* ------------------------------------------------------------------ set-up */
-.setup-place { flex: 1; min-height: 0; overflow-y: auto; }
+.setup-place { position: relative; flex: 1; min-height: 0; overflow-y: auto; }
 .setup { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 1rem; max-width: 44rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }
 .setup h1 { font-size: clamp(1.5rem, 1.2rem + 1.5vw, 2rem); letter-spacing: -0.015em; }
 .setup h2 { margin-top: 0.5rem; font-size: 1.0625rem; }

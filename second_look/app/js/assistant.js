@@ -1,10 +1,10 @@
 // Producing one answer: the model writes, runs code when it helps, and any web page it makes
-// is opened and tried. If the page has problems, the model gets to fix them. A result that was
-// worked out without code, or that does not agree with the code, gets a second look. When an
-// online service has reached a limit, a model on this computer carries on.
+// is opened and tried. If the page has problems, the model gets to fix them. A result gets a second
+// look: it has to come out of another program as well. When an online service has reached a limit,
+// a model on this computer carries on.
 
 import { withoutRounding } from './code-check.js';
-import { calculates, confirms, contradicts, differs, fitsQuestion, hasInput, statesResult } from './compare.js';
+import { calculates, confirms, contradicts, differs, fitsQuestion, hasInput, hasOneResult, statesResult } from './compare.js';
 import { costOf, fitMessages, shorten, takeNewest } from './context.js';
 import { EngineError } from './engines.js';
 import { fenceLoosePage, findPage, loadParser, replaceFence } from './pages.js';
@@ -16,9 +16,9 @@ import { estimateTokens, findFences, isStuck, newId } from './text.js';
 const MOST_RUNS = 6;
 const MOST_ROUNDS = 10; // Including calls that could not be used, such as one for a tool that does not exist.
 const NO_MORE = 'No more code can be run. Answer with what is known.';
-const PROGRAMMER = 'You write short JavaScript programs that work out the answer to a question and print it with console.log. Begin with the numbers or words of the question as variables, and do not make any up. The program has to do all of the working out: never put a result into it yourself. Write nothing but the code, in one ```javascript block. If there is nothing to work out, because the question asks for a fact, a price or a text, write only: no result';
+const PROGRAMMER = 'You write short JavaScript programs that work out the answer to a question and print it with console.log. Begin with the numbers or words of the question as variables, and do not make any up. The program has to do all of the working out: never put a result into it yourself. Use Date for days and dates. Write nothing but the code, in one ```javascript block. If there is nothing to work out, because the question asks for a fact, a price or a text, write only: no result';
 const MOST_PROGRAMS = 3; // The first one mostly settles it. If not, it takes two that agree.
-const LONGEST_PROGRAM = 3000; // Letters. Those for everyday sums have less than 1,000.
+const LONGEST_PROGRAM = 1500; // Letters. Those for everyday sums rarely have more than 500.
 const PROGRAM_ROOM = 2000; // Tokens, because some models cannot do without thinking.
 const LITTLE_CHAT = 1000; // Tokens. A question may be about what was said just before.
 const LONG_QUESTION = 2000; // Letters. Mostly a text or a file to work on.
@@ -67,9 +67,10 @@ function toModel(message, model) {
  * Fills in `reply` for the last message of `history`, calling `onChange` after every change.
  * `run(code, signal)` runs JavaScript and `test(html, signal)` tries out a page. `spare(error)` finds
  * another { engine, model, think, context } for when the first one turns requests down. All three can
- * be left out. Never throws: problems end up in `reply.error`.
+ * be left out. With `limited`, there are only so many requests a day, so none is made that can be spared.
+ * Never throws: problems end up in `reply.error`.
  */
-export async function answer({ engine, model, think, history, instructions, context, reply, signal, run, test, spare, onChange = () => {} }) {
+export async function answer({ engine, model, think, history, instructions, context, limited, reply, signal, run, test, spare, onChange = () => {} }) {
   const started = Date.now();
   try {
     const usable = history.filter((message) => message.role === 'user' || textOf(message));
@@ -83,7 +84,7 @@ export async function answer({ engine, model, think, history, instructions, cont
       }
       onChange();
     };
-    let talk = { engine, model, think, context, signal, pause, onChange };
+    let talk = { engine, model, think, context, limited, signal, pause, onChange };
     /** Does `work(talk)`. When the model turns requests down, the spare one does it instead. */
     const persist = async (work, task) => {
       try {
@@ -94,7 +95,7 @@ export async function answer({ engine, model, think, history, instructions, cont
         if (!other) throw error;
         reply.instead = { task, model: other.model.name, kind: error.kind, retryAt: error.retryAt };
         onChange();
-        talk = { ...talk, ...other };
+        talk = { ...talk, ...other, limited: false };
         return work(talk);
       }
     };
@@ -290,18 +291,23 @@ function isOff(parts, question, isOther) {
 const hasPage = (text) => Boolean(findPage(fenceLoosePage(text)));
 
 /**
- * Has a result checked that the model worked out in its head, or that is another one than its code gave. The
- * model writes a program for that, without being shown its answer. When a program gives the same result, the
- * answer stays as it is. When two programs agree on another one, the model writes the answer again with it.
+ * Has a result checked: the model writes a program for the question, without being shown its answer. When a
+ * program gives the same result, the answer stays as it is. When two programs agree on another one, the model
+ * writes the answer again with it. This is also done for a single result that came from code, because the code can
+ * be wrong. Where requests are limited, that is done only if the answer says something else than the code.
  */
-async function lookAgain(reply, { history, messages, room, results, tools, run, onChange, ...talk }) {
+async function lookAgain(reply, { history, messages, room, results, tools, run, limited, onChange, ...talk }) {
   const question = history.at(-1).text;
   const first = reply.parts.findLast(({ type }) => type === 'text');
   const found = resultsOf(reply.parts);
-  const said = found.length || hasPage(textOf(reply)) ? '' : textOf(reply); // Without the help of code.
-  const isInHead = calculates(said) || (question.length < LONG_QUESTION && statesResult(said, question));
-  if (!run || room < 2 * LEAST_ROOM || !hasInput(question) || !(isInHead || isOff(reply.parts, question, differs))) return;
+  const said = hasPage(textOf(reply)) ? '' : textOf(reply);
+  const isShort = question.length < LONG_QUESTION;
+  const hasResult = found.length
+    ? isShort && !limited && said && hasOneResult(said, question)
+    : calculates(said) || (isShort && statesResult(said, question));
+  if (!run || room < 2 * LEAST_ROOM || !hasInput(question) || !(hasResult || isOff(reply.parts, question, differs))) return;
 
+  const isBacked = found.some((output) => confirms(output, first.text, question)); // Then any other result means that programs disagree.
   const recent = takeNewest(history, costOf(history.at(-1)) + LITTLE_CHAT).messages;
   const chat = recent.slice(0, -1).map(({ text }) => text).join('\n');
   const programs = [];
@@ -331,14 +337,14 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
       const second = { parts: [] };
       const done = await write(second, { ...talk, messages: [...messages, wish], room: left, tools, run, results, most: results.size + 1, onChange });
       const text = done && second.parts.findLast(({ type }) => type === 'text');
-      if (text && confirms(agreed.output, text.text, question, first.text)) return settle(text, 'corrected');
+      if (text && confirms(agreed.output, text.text, question, first.text)) return settle(text, isBacked ? 'doubted' : 'corrected');
     }
   } catch {
     // The answer is already there, so nothing is lost when this is stopped or fails.
   }
   if (!programs.length) return;
   if (!agreed) for (const program of programs) program.alone = true;
-  settle(first, 'undecided');
+  settle(first, isBacked ? 'doubted' : 'undecided');
 }
 
 /**
@@ -359,7 +365,7 @@ async function writeProgram({ history, room, run, failed, ...talk }) {
     ...talk, think: false, messages, tools: [], room: Math.min(room, PROGRAM_ROOM), enough: LONGEST_PROGRAM, onChange() {}, into: { parts: [] },
   });
   if (turn.reason === 'length' || turn.stuck || /\bno result\b/i.test(turn.text)) return {};
-  const block = findFences(turn.text).find(({ lang, code }) => /^(js|javascript|mjs|node|)$/.test(lang) && code.trim());
+  const block = findFences(turn.text).findLast(({ lang, code }) => /^(js|javascript|mjs|node|)$/.test(lang) && code.trim()); // After "Wait, that is wrong" comes a better one.
   const code = block?.code.trim() ?? (turn.text.includes('console.log(') ? turn.text.trim() : '');
   if (!code) return { words: turn.text.trim() };
   return { words: `\`\`\`javascript\n${code}\n\`\`\``, program: { type: 'code', code, ...(await run(code, talk.signal)) } };

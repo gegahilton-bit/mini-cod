@@ -577,6 +577,8 @@ test('the last expression becomes the result', async () => {
   assert.equal(await value('"just text"'), 'just text');
   assert.equal(await value('1, 2;'), 2);
   assert.equal(await value(''), undefined);
+  assert.equal(await value('const a = 1, b = 2;\nfor (const c of [3, 4]) a += b * c;\nif (a) { const d = a; d++; a = d; }\na'), 16, 'const can be changed');
+  assert.equal(await value('const say = "const a = 1"; say'), 'const a = 1');
   assert.throws(() => prepareCode(acorn, 'let a = 1;\nlet b = ;'), /SyntaxError: Unexpected token, on line 2: let b = ;/);
   assert.throws(() => prepareCode(acorn, 'import x from "x"'), /cannot be imported/);
 });
@@ -664,8 +666,6 @@ test('an answer that differs from the code is checked with another program', asy
   };
   const state = ({ requests, status, mismatch, again, activity, parts }) => [requests.length, status, mismatch, again, activity, kinds({ parts }), parts.at(-1).text];
 
-  assert.deepEqual(state(await sum('It is 42.')), [2, 'done', false, '', '', 'code,text', 'It is 42.'], 'nothing to check');
-
   const slip = await sum('It is 45.', program('7 * 6'), '**42**');
   assert.deepEqual(state(slip), [4, 'done', false, 'corrected', '', 'code,code,text', '**42**']);
   const [, , wish, correction] = slip.requests;
@@ -696,6 +696,32 @@ test('an answer that differs from the code is checked with another program', asy
   assert.deepEqual([open.requests.length, marked.mismatch, marked.again], [2, true, ''], 'a question without numbers says nothing about whether a program fits it');
 });
 
+test('code can be wrong too, so its result is checked with another program', async () => {
+  const ask6times7 = (code, answers, options = {}) => {
+    const engine = script([call(code)], ...answers.map((said) => (typeof said === 'string' ? [text(said)] : said)));
+    return ask(engine, { question: options.question ?? 'How much is 6 times 7?', run: calculate, ...options })
+      .then(({ mismatch, again, parts }) => [engine.requests.length, mismatch, again, kinds({ parts }), parts.at(-1).text]);
+  };
+  assert.deepEqual(await ask6times7('6 * 7', ['It is 42.', program('7 * 6')]), [3, false, 'confirmed', 'code,code,text', 'It is 42.']);
+  assert.deepEqual(await ask6times7('6 * 8', ['It is 48.', program('6 * 7'), program('7 * 6'), 'It is 42.']), [5, false, 'doubted', 'code,code,code,text', 'It is 42.'], 'two against one, so it is said');
+  assert.deepEqual(await ask6times7('6 * 7', ['It is 42.', program('6 * 8'), program('7 * 6')]), [4, false, 'confirmed', 'code,code,code,text', 'It is 42.'], 'the other program can be wrong as well');
+  assert.deepEqual(await ask6times7('6 * 7', ['It is 42.', program('6 * 8'), program('6 * 9'), 'no result']), [5, false, 'doubted', 'code,code,code,text', 'It is 42.'], 'nothing is settled');
+  assert.deepEqual(await ask6times7('6 * 7', ['It is 42.', 'no result']), [3, false, '', 'code,text', 'It is 42.']);
+  const list = 'They are:\n\n- 42\n- 48';
+  assert.deepEqual(await ask6times7('[6 * 7, 6 * 8]', [list], { question: 'How much are 6 times 7 and 6 times 8?' }), [2, false, '', 'code,text', list], 'lists hardly ever come out the same');
+  const file = `How much is 6 times 7?\n${'1,2,3\n'.repeat(400)}`;
+  assert.deepEqual(await ask6times7('6 * 7', ['It is 42.'], { question: file }), [2, false, '', 'code,text', 'It is 42.'], 'not when there is a long file to work on');
+
+  // Where only so many requests a day are free, it takes a reason.
+  assert.deepEqual(await ask6times7('6 * 7', ['It is 42.'], { limited: true }), [2, false, '', 'code,text', 'It is 42.']);
+  assert.deepEqual(await ask6times7('6 * 7', ['It is 45.', program('7 * 6'), 'It is 42.'], { limited: true }), [4, false, 'corrected', 'code,code,text', 'It is 42.']);
+  const local = script([call('6 * 7')], [text('It is 42.')], program('7 * 6'));
+  const reply = await ask(script(new EngineError('limit', 'Used up')), {
+    question: 'How much is 6 times 7?', run: calculate, limited: true, spare: async () => ({ engine: local, model, think: false, context: 16384 }),
+  });
+  assert.deepEqual([local.requests.length, reply.again], [3, 'confirmed'], 'the spare model has no limits');
+});
+
 test('a result that was worked out without code is checked with a program', async () => {
   const wrong = 'That is 28 × 1.35 = 38.70 pounds.';
   const right = 'That is 28 × 1.35 = 37.80 pounds.';
@@ -710,6 +736,7 @@ test('a result that was worked out without code is checked with a program', asyn
 
   assert.deepEqual(await pens([right, good]), [2, 'done', false, 'confirmed', 'code,text', right], 'the answer stays as it is');
   assert.deepEqual(await pens([right, [text('Let me see.\n\n```js\n28 * 1.35\n```\n\nThat is it.')]]), [2, 'done', false, 'confirmed', 'code,text', right], 'words around the code');
+  assert.deepEqual(await pens([right, [text('```js\n28 * 1.53\n```\n\nWait, that is wrong:\n\n```js\n28 * 1.35\n```')]]), [2, 'done', false, 'confirmed', 'code,text', right], 'the last of several versions');
   assert.deepEqual(await pens([right, [text('console.log("")\n28 * 1.35')]]), [2, 'done', false, 'confirmed', 'code,text', right], 'code without a frame');
   assert.deepEqual(await pens([right, good], { model: { ...model, tools: false } }), [2, 'done', false, 'confirmed', 'code,text', right], 'a model that cannot call tools');
   assert.deepEqual(await pens([wrong, good, other, right]), [4, 'done', false, 'corrected', 'code,code,text', right]);
@@ -731,7 +758,7 @@ test('a result that was worked out without code is checked with a program', asyn
   }
   for (const [what, count, ...turns] of [
     ['nothing to work out', 2, 'no result'], ['no useful code', 3, oops, empty], ['made-up numbers', 3, made, made], ['nothing', 2, ''], ['words', 3, 'It is 37.80.', 'As I said, it is 37.80.'], ['code for nothing', 2, '```js\nconsole.log("no result");\n```'],
-    ['code without end', 2, [text('```js\n28 * 1.35;\n'), end('length')]], ['far too much code', 2, `\`\`\`js\n${Array.from({ length: 400 }, (_, i) => `28 * 1.35 + ${i};`).join('\n')}\n\`\`\``],
+    ['code without end', 2, [text('```js\n28 * 1.35;\n'), end('length')]], ['far too much code', 2, `\`\`\`js\n${Array.from({ length: 200 }, (_, i) => `28 * 1.35 + ${i};`).join('\n')}\n\`\`\``],
     ['no connection', 2, new EngineError('unreachable', 'Gone.')], ['a limit', 2, Object.assign(new EngineError('limit', 'Enough.'), { turnedDown: true })],
   ]) assert.deepEqual(await pens([wrong, ...turns]), [count, 'done', false, '', 'text', wrong], what);
 

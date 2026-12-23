@@ -612,6 +612,26 @@ ${code}
     assert.deepEqual(outputs, ['9', '0.30000000000000004\n(0.30000000000000004 is 0.3, apart from the tiny rounding errors that computers make.)', '[0.5, 1e+21, 0, 0.3333333333333333]']);
   });
 
+  test('code that changes a const works, and the digits of a number are not taken for those of a text', async () => {
+    const results = await page.evaluate(async () => {
+      const { Runner } = await import('/js/runner.js');
+      const runner = new Runner();
+      const codes = [
+        'const total = 0;\nfor (const n of [1, 2, 3]) total += n;\nconsole.log(total);',
+        'const digits = 1101;\nlet n = 0;\nfor (let i = 0; i < digits.length; i++) n++;\nconsole.log(n);',
+        'console.log([1, 2].length, "abc".length, String(1101).length, [[1], [2, 3]].flat().length)',
+      ];
+      const results = [];
+      for (const code of codes) results.push(await runner.run(code));
+      return results.map(({ ok, output }) => [ok, output]);
+    });
+    assert.deepEqual(results, [
+      [true, '6'],
+      [false, 'TypeError: 1101 is a number, so it has no length. Make a text of it first: String(1101)'],
+      [true, '2 3 4 3'],
+    ]);
+  });
+
   test('code gets the same day of the week west and east of London', async () => {
     for (const timezoneId of ['America/New_York', 'Asia/Tokyo']) {
       const context = await browser.newContext({ timezoneId });
@@ -659,6 +679,16 @@ ${code}
     await page.keyboard.press('Escape');
     await page.selectOption('#model', '');
     await look('the choice of a model');
+  });
+
+  test('jumping to a word far up in the chat does not move the app out of its place', async () => {
+    for (let i = 0; i < 5; i++) await ask('Show me markdown');
+    const places = await page.evaluate(() => [...document.querySelectorAll('.message')].map((message) => {
+      message.scrollIntoView();
+      return [scrollY, document.body.scrollTop, document.querySelector('.top').getBoundingClientRect().top];
+    }));
+    assert.equal(places.length, 10);
+    assert.deepEqual(places.filter((place) => place.some(Boolean)), []);
   });
 
   test('what a model writes cannot run in the app', async () => {

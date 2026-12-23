@@ -1,7 +1,7 @@
 // Running small pieces of JavaScript for the model, so that sums and counts are worked out, not guessed.
 
 import { countsDays, useCalendar } from './calendar.js';
-import { computes, explainNumbers, provesSomething } from './code-check.js';
+import { computes, explainNumbers, nodesOf, provesSomething } from './code-check.js';
 import { loadParser } from './pages.js';
 import { newId } from './text.js';
 
@@ -14,7 +14,7 @@ export const TOOL = {
     description: 'Runs JavaScript and returns what it prints. Use it for arithmetic, counting, dates, sorting and puzzles that code can settle. It has no internet, no files and no web page.',
     parameters: {
       type: 'object',
-      properties: { code: { type: 'string', description: 'The JavaScript to run. Print the result with console.log, and days and months by name.' } },
+      properties: { code: { type: 'string', description: 'The JavaScript to run. Use Date for days and dates. Print the result with console.log, and days and months by name.' } },
       required: ['code'],
     },
   },
@@ -45,7 +45,8 @@ export function parseCode(acorn, code) {
 
 /**
  * Returns { runnable, computed, explain }. In `runnable` the last expression is the result, as in a console,
- * so code that forgets to print still gives an answer. `computed` is false when the code only prints
+ * so code that forgets to print still gives an answer. What is declared with `const` can be changed there:
+ * small models often do that, and the result is what they mean. `computed` is false when the code only prints
  * something fixed. `explain(output)` says what printed numbers mean when they are easy to get wrong.
  * Throws an error with a readable message when the code does not parse.
  */
@@ -58,11 +59,16 @@ export function prepareCode(acorn, code) {
     const line = code.split('\n')[(error.loc?.line ?? 1) - 1]?.trim() ?? '';
     throw new Error(`SyntaxError: ${error.message.replace(/ \(\d+:\d+\)$/, '')}, on line ${error.loc?.line ?? 1}: ${line}`);
   }
-  const found = { runnable: code, computed: computes(tree), explain: (output) => explainNumbers(tree, output) };
+  let runnable = code;
+  for (const { type, kind, start } of nodesOf(tree)) {
+    if (type === 'VariableDeclaration' && kind === 'const') runnable = `${runnable.slice(0, start)}let  ${runnable.slice(start + 5)}`;
+  }
   const last = tree.body.at(-1);
-  if (last?.type !== 'ExpressionStatement' || last.directive === 'use strict') return found;
-  const { start, end } = last.expression;
-  return { ...found, runnable: `${code.slice(0, last.start)}return (${code.slice(start, end)}\n);` };
+  if (last?.type === 'ExpressionStatement' && last.directive !== 'use strict') {
+    const { start, end } = last.expression;
+    runnable = `${runnable.slice(0, last.start)}return (${runnable.slice(start, end)}\n);`;
+  }
+  return { runnable, computed: computes(tree), explain: (output) => explainNumbers(tree, output) };
 }
 
 export class Runner {

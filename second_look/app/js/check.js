@@ -20,6 +20,9 @@ export function describeCheck({ status, check, mismatch, again, parts }) {
   if (again === 'undecided') {
     return { kind: 'partly', text: 'Code was run, but it does not confirm the answer', more: ['Open “Ran code” above and compare the two before you rely on the answer.'], problems: [] };
   }
+  if (again === 'doubted') {
+    return { kind: 'partly', text: 'Worked out with code, but other code gave another result', more: ['Open “Ran code” above and see which one does what you asked for before you rely on the answer.'], problems: [] };
+  }
   if (runs.some((run) => run.computed !== false)) {
     const more = [
       again === 'confirmed' && `The ${runs.length > 1 ? 'last code' : 'code'} above was written without looking at the answer, and both give the same result.`,

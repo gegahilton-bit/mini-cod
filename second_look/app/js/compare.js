@@ -9,6 +9,8 @@ const TIME = /(?<![\d:.,/-])([01]?\d|2[0-4])(?::([0-5]\d)(?::[0-5]\d)?(?:\s?[ap]
 
 // 12,34,567.50 as in India, 1,234,567.50 or 1.234.567,50 or 1 234 567,50, and 1234567.50.
 const NUMBER = /(\d\d?(?:,\d\d)+,\d{3}(?!\d)|\d{1,3}(?:[.,'’\s]\d{3})+(?!\d)|\d+)(?:[.,](\d+))?/g;
+// Numbers in a row, such as 3, 5, 7 and 9.
+const LIST = /[-−]?\d+(?:\.\d+)?(?:, [-−]?\d+(?:\.\d+)?)+(?:,? (?:and|or|und|oder|et|ou|y|o|e|en) [-−]?\d+(?:\.\d+)?)?/g;
 const PERCENT = String.raw`\s?(?:\\?%|per ?cent\b|prozent\b|pour ?cent\b|por ciento\b|per cento\b|procent\b)`;
 
 // Units of time, in seconds or in months, in the languages that are asked for most.
@@ -97,13 +99,15 @@ function looksSame(one, other) {
 
 /**
  * True when an answer ends with what code printed last, and has all the other results as well. The end is what
- * is in bold, or else the last line, as far as it says more than the question. With `before`, the answer must
- * not end with what that said instead.
+ * is in bold, or else the last line, as far as it says more than the question. A list needs the same numbers in
+ * the same order. With `before`, the answer must not end with what that said instead.
  */
 export function confirms(output, answer, question, before = '') {
   const [printed, asked] = [withoutRounding(output), question].map(plain);
   const earlier = proseOf(before);
   let given = proseOf(answer);
+  if (!hasSameLists(given, printed, asked)) return false;
+  if (!dates(printed).length) given = withDaysOnly(given, asked); // "Which Mondays are there in March?" Code may answer 2, 9 and 16.
   const explained = output.match(/\(In get(Day|Month)\(\), .+?\.\)/g) ?? []; // Added by code-check.js. The names count, not the numbers.
   const known = resultsIn([asked, ...explained.map((note) => note.replace(/\p{L}/gu, ''))].join('\n'));
   const isWritten = ({ written }) => written.every((one) => known.some((other) => other.written.includes(one)));
@@ -143,6 +147,21 @@ export function confirms(output, answer, question, before = '') {
     && !end.some((one) => !isResult(one) && endOf(earlier).some((other) => agree(one, other)));
 }
 
+/** False when an answer has numbers of a printed list in another order, or with others in between. It may also repeat a list from the question. */
+function hasSameLists(given, printed, asked) {
+  const read = (text) => text.replace(/−/g, '-').match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+  const [those, known] = [printed, asked].map(read);
+  const isIn = (list, all) => {
+    let next = 0;
+    return list.every((one) => (next = all.indexOf(one, next) + 1));
+  };
+  const lists = [...given.replace(/\*/g, '').matchAll(LIST)].map(([list]) => read(list)).filter((list) => {
+    const shared = list.filter((one) => those.includes(one)).length;
+    return shared > 2 && shared * 2 >= list.length;
+  });
+  return !lists.length || (lists.some((list) => isIn(list, those)) && lists.every((list) => isIn(list, those) || isIn(list, known)));
+}
+
 const boldIn = (text) => [...text.matchAll(/\*\*(.+?)\*\*/g)].map(([, part]) => part);
 const EQUALS = /[=≈]|\\approx\b/;
 
@@ -154,7 +173,7 @@ export function differs(outputs, answer, question) {
   if (contradicts(outputs, answer, question)) return true;
   const [result, ...more] = resultsIn(plain(withoutRounding(outputs.join('\n'))));
   if (more.length || result?.kind !== 'number' || !result.written.every((one) => Number.isInteger(one) && Math.abs(one) < 10)) return false;
-  const said = resultsIn(inDigits(proseOf(answer)).replace(/\d+(?:, \d+)+(?:,? (?:and|or|und|oder|et|ou|y|o|e|en) \d+)?/g, ' ')); // Without lists, such as the places of a letter: 3, 5, 7 and 9.
+  const said = resultsIn(inDigits(proseOf(answer)).replace(LIST, ' ')); // Without lists, such as the places of a letter: 3, 5, 7 and 9.
   return said.some(isNewTo(question)) && !said.some((one) => agree(one, result));
 }
 
@@ -167,6 +186,13 @@ export function statesResult(answer, question) {
   const lines = text.split('\n').filter((line) => line.trim());
   const isNews = (part = '') => resultsIn(part).some(isNewTo(question));
   return [lines[0], lines.at(-1), ...boldIn(text)].some(isNews) || (text.length < 200 && isNews(inDigits(text)));
+}
+
+/** True when an answer comes down to one result. Where it has a table or a list of them, another program hardly ever prints the same. */
+export function hasOneResult(answer, question) {
+  const text = proseOf(answer);
+  const last = text.split('\n').findLast((line) => resultsIn(line).some(isNewTo(question))) ?? '';
+  return !/^\s*\|.+\|\s*$/m.test(text) && !/^\s*[-*+•]\s/.test(last) && !(last.match(LIST) ?? []).some((list) => list.match(/\d+(?:\.\d+)?/g).length > 3);
 }
 
 const isNewTo = (question) => {
@@ -333,11 +359,11 @@ function weekdays(text) {
   return [...words, ...short].filter((day) => day !== undefined).map((day) => `day ${day}`);
 }
 
-// 2025-02-13, 13.02.2025, 2/13/2025 or 13/2/2025, 13 February 2025, and February 13th, 2025.
+// 2025-02-13, 13.02.2025, 2/13/2025 or 13-2-2025, 13 February 2025, and February 13th, 2025.
 const DATES = [
   [/(?<!\d)(\d{4})-(\d\d?)-(\d\d?)(?!\d)/g, (year, month, day) => [[year, month - 1, day]]],
   [/(?<![\d.])(\d\d?)\.\s?(\d\d?)\.\s?(\d{4})(?!\d)/g, (day, month, year) => [[year, month - 1, day]]],
-  [/(?<![\d/])(\d\d?)\/(\d\d?)\/(\d{4})(?![\d/])/g, (a, b, year) => [[year, a - 1, b], [year, b - 1, a]]],
+  [/(?<![\d/-])(\d\d?)[/-](\d\d?)[/-](\d{4})(?![\d/-])/g, (a, b, year) => [[year, a - 1, b], [year, b - 1, a]]],
   [/(?<!\d)(\d\d?)(?:st|nd|rd|th|er|º|\.)?\s+(?:of\s+|de\s+)?(\p{L}{3,})\b\.?(?:,?\s+(?:de\s+)?(\d{4})(?!\d))?/gu, (day, name, year) => [[year, MONTHS.get(name.toLowerCase()), day]]],
   [/(?<!\p{L})(\p{L}{3,})\.?\s+(\d\d?)(?:st|nd|rd|th)?(?![\d:]|[.,]\d)(?:,?\s+(\d{4})(?!\d))?/gu, (name, day, year) => [[year, MONTHS.get(name.toLowerCase()), day]]],
 ];
@@ -351,11 +377,18 @@ function dates(text) {
 
 const withoutDates = (text) => readDates(text, []);
 
-function readDates(text, found) {
+/** Leaves only the day of the dates that are in a month named in the question. */
+function withDaysOnly(text, asked) {
+  const known = [...asked.matchAll(/\p{L}{3,}/gu)].map(([word]) => MONTHS.get(word.toLowerCase()));
+  return readDates(text, [], (all, [, month, day]) => (known.includes(month) ? ` ${Number(day)} ` : all));
+}
+
+/** Puts the dates in a text into `found`, and something else in their place. */
+function readDates(text, found, replace = () => ' ') {
   return DATES.reduce((rest, [pattern, read]) => rest.replace(pattern, (all, ...match) => {
     const dates = read(...match.slice(0, 3)).filter(([, month, day]) => month >= 0 && month < 12 && day >= 1 && day <= 31);
     found.push(...dates.map(([year = '', month, day]) => `${year}-${month}-${Number(day)}`));
-    return dates.length ? ' ' : all;
+    return dates.length ? replace(all, dates[0]) : all;
   }), text);
 }
 

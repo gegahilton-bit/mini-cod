@@ -44,6 +44,11 @@
   for (const name of ['log', 'info', 'warn', 'error', 'debug', 'table', 'dir']) console[name] = print;
   self.print = print;
 
+  // Going through the digits of a number as if it were a text finds none, and the result is 0. It is better to say so.
+  Object.defineProperty(Number.prototype, 'length', {
+    get() { throw new TypeError(`${this} is a number, so it has no length. Make a text of it first: String(${this})`); },
+  });
+
   onmessage = async ({ data: { code, before } }) => {
     const start = performance.now();
     const done = (ok) => postMessage({ ok, output: lines.join('\n'), ms: performance.now() - start });

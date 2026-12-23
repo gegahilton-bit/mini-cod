@@ -20,7 +20,7 @@ goes wrong is sent back to the model to be fixed.
 | # | Feature | Where |
 |---|---------|-------|
 | 1 | Runs open models on your computer with [Ollama](https://ollama.com), LM Studio or llama.cpp, or online with the free models of [OpenRouter](https://openrouter.ai) | `engines.js` |
-| 2 | Works out sums, counts and dates with JavaScript in a sandbox, and shows the code. A result that the model worked out in its head gets a second look | `runner.js`, `code-check.js`, `calendar.js`, `compare.js` |
+| 2 | Works out sums, counts and dates with JavaScript in a sandbox, and shows the code. The result gets a second look: another program has to give the same one | `runner.js`, `code-check.js`, `calendar.js`, `compare.js` |
 | 3 | Opens every web page the model writes, uses its buttons and keys, plays it for up to ten minutes in fast motion, and has errors, endless loops, blank screens and dead buttons repaired | `pages.js`, `page-tester.js`, `page-controls.js`, `repair.js`, `patch.js` |
 | 4 | Never leaves you stuck at a limit: a model on your computer can be used as much as you like, and it takes over when the free online requests are used up | `patience.js`, `assistant.js` |
 | 5 | Says under each answer what was checked. Yellow always means "checked" | `check.js` |
@@ -72,7 +72,7 @@ To use another port, set `PORT`. Chats belong to one address, so each port has i
 question ──► model ──► writes code? ──► sandbox runs it ──► result goes back to the model ──┐
                ▲                                                                            │
                └────────────────────────────────────────────────────────────────────────────┘
-             answer ──► worked out without code, or not what the code gave? ──► checked with a new program
+             answer ──► has a result? ──► another program gives the same one, or the answer is written again
                     ──► has a web page? ──► opened out of sight and tried ──► no errors ──► shown
                              ▲                        │
                              └── repaired ◄─ up to 3 times ─ errors, with the line they came from
@@ -83,14 +83,17 @@ question ──► model ──► writes code? ──► sandbox runs it ──
   something. Code that merely prints an answer does not count, and an answer that
   gives a different number or day of the week than the code is marked in red. Dates
   mean days on a calendar here, so they come out the same in every time zone.
-* **A second look** is for results that the model worked out in its head, and for
-  answers that do not agree with the code. The model then writes a program for the
-  question without being shown its answer. If both give the same result, the answer
-  stays. If not, it writes another program, and when two of them agree, it writes the
-  answer again with their result. If they do not, the answer stays, and the line under
-  it says that the code does not confirm it. A program with made-up numbers does not
-  count. The look takes one more request in most cases, and also works with models
-  that cannot call tools.
+* **A second look** is for results: those the model worked out in its head, and those
+  that came from code, because the code can be wrong as well. The model writes a
+  program for the question without being shown its answer. If both give the same
+  result, the answer stays. If not, it writes another program, and when two of them
+  agree, it writes the answer again with their result. If they do not, the answer
+  stays. The line under it tells you when code does not confirm the answer, or when
+  one program gave another result than the others. A program with made-up numbers does
+  not count. The look takes one more request in most cases, and also works with models
+  that cannot call tools. Tables and long lists from code are left out, because two
+  programs hardly ever print the same one. Online, where only so many requests a day
+  are free, a result from code is not checked again unless the answer says something else.
 * **Pages** run in two nested sandboxed frames. They cannot reach the app, your
   chats or your settings, and can load only a short list of well-known libraries,
   fonts and picture sites. Every loop, and every function that calls itself, gets a

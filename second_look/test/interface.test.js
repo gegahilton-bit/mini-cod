@@ -20,6 +20,7 @@ test('the tag under an answer only claims what was checked', () => {
   assert.match(describeCheck({ ...plain, parts: [ran, ran], again: 'confirmed' }).more[0], /^The last code above was written without/);
   assert.equal(describeCheck({ ...plain, parts: [ran, ran], again: 'undecided' }).kind, 'partly', 'programs that do not confirm the answer');
   assert.equal(describeCheck({ ...plain, parts: [ran, ran], again: 'undecided', mismatch: true }).kind, 'fail');
+  assert.equal(describeCheck({ ...plain, parts: [ran, ran], again: 'doubted' }).kind, 'partly', 'other code gave another result');
   assert.equal(describeCheck({ ...plain, parts: [{ ...ran, ok: false }] }).kind, 'none', 'code that failed proves nothing');
   const printed = describeCheck({ ...plain, parts: [{ ...ran, computed: false }] });
   assert.equal(printed.kind, 'none', 'code that only prints a finished answer proves nothing');

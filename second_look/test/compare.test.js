@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as acorn from '../app/vendor/acorn.js';
-import { calculates, confirms, contradicts, differs, fitsQuestion, hasInput, statesResult } from '../app/js/compare.js';
+import { calculates, confirms, contradicts, differs, fitsQuestion, hasInput, hasOneResult, statesResult } from '../app/js/compare.js';
 import { parseCode } from '../app/js/runner.js';
 
 const COST = 'How much is it?';
@@ -9,6 +9,8 @@ const TIME = 'How long does it take?';
 const TRAIN = 'My train leaves at 13:20 and takes 1 hour 40 minutes. When do I arrive?';
 const FILM = 'A film starts at 19:40 and lasts 137 minutes. When does it end?';
 const PIZZAS = 'Which pizza is cheaper, 30 cm for £9 or 40 cm for £14?';
+const SORT = 'Sort these numbers: 42, 7, 19, 3, 88, 21, 56';
+const PRIMES = 'List all prime numbers below 20.';
 const FLIGHT = 'A flight leaves at 22:30 and takes 7 hours 45 minutes. When does it land?';
 
 test('an answer that says something else than the code is found', () => {
@@ -149,6 +151,14 @@ test('an answer that ends with the result of the code is confirmed, however it i
     ['the 40 cm pizza', 'The 40 cm pizza is cheaper.', PIZZAS],
     ['0.0127\n0.0111\nThe one of 40 cm', '- 30 cm: £0.0127\n- 40 cm: £0.0111\n\nThe **40 cm** pizza is cheaper.', PIZZAS],
     ['0.0111', 'The 40 cm pizza is cheaper: **£0.0111** per cm².\n\nThat is for £14, not £9.', PIZZAS],
+    // Lists.
+    ['[3, 7, 19, 21, 42, 56, 88]', 'Sorted: 3, 7, 19, 21, 42, 56, 88', SORT],
+    ['Before: [42, 7, 19, 3, 88, 21, 56]\n3 7 19 21 42 56 88', '42, 7, 19, 3, 88, 21 and 56 in order are **3, 7, 19, 21, 42, 56 and 88**.', SORT],
+    ['2\n3\n5\n7\n11\n13\n17\n19', 'There are 8 of them: 2, 3, 5, 7, 11, 13, 17, and 19.', PRIMES],
+    ['[2, 3, 5, 7, 11, 13, 17, 19]', '- 2\n- 3\n- 5\n- 7\n- 11\n- 13\n- 17\n- 19', PRIMES],
+    ['[-5, -1, 3, 7]', 'Sorted, they are −5, −1, 3 and 7.', 'Sort 3, -1, 7 and -5.'],
+    ['[2, 4, 6, 8]\n20', 'The even ones are 2, 4, 6 and 8, so the sum is 20.', 'What is the sum of the even numbers below 10?'],
+    ['3', 'It is there 3 times, as letters 3, 8 and 9.', "How many r's are in strawberry?"],
     // Shares and fractions.
     ['0.3930817610062893', 'about 39.3% of your income'],
     ['39.30817610062893', '**39.3%**'],
@@ -188,6 +198,10 @@ test('an answer that ends with the result of the code is confirmed, however it i
     ['2025-02-13', 'Am 13.02.2025.', DATE],
     ['2025-02-13', 'le 13 février 2025', DATE],
     ['Thu Feb 13 2025', 'el 13 de febrero de 2025', DATE],
+    ['13-02-2025', 'That is 13 February 2025.', DATE],
+    ['27', 'The last Friday of March 2026 is **27 March 2026**.', 'What date is the last Friday of March 2026?'],
+    ['Mondays: [2, 9, 16, 23, 30]', '- March 2, 2026\n- March 9, 2026\n- March 16, 2026\n- March 23, 2026\n- March 30, 2026', 'On which dates are the Mondays in March 2026?'],
+    ['2026-03-02\n2026-03-09\n2026-03-16', 'They are on 2 March, 9 March and 16 March.', 'On which dates are the first three Mondays in March 2026?'],
   ]) {
     assert.equal(confirms(output, text, question), true, `${output} | ${text}`);
     assert.equal(contradicts([output], text, question), false, `${output} | ${text}`);
@@ -217,11 +231,20 @@ test('an answer is not confirmed when its result is another one, or when it has 
     ['2025-02-13', 'That is 13 March 2025.'],
     ['2025-02-13', '13 February 2026'],
     ['Thu Feb 13 2025', 'Friday, 13 February 2025'],
+    ['27', 'It is **28 March 2026**.', 'What date is the last Friday of March 2026?'],
+    ['27', 'It is **27 April 2026**.', 'What date is the last Friday of March 2026?'],
+    ['[2, 9, 16]', '- March 2, 2026\n- March 10, 2026\n- March 16, 2026', 'On which dates are the first three Mondays in March 2026?'],
     // A choice between what is in the question.
     ['the 30 cm pizza', 'The 40 cm pizza is cheaper.', PIZZAS],
     ['0.0127\n0.0111', '- 30 cm: £0.0127\n- 40 cm: £0.0111\n\nThe 30 cm pizza is cheaper.', PIZZAS],
     ['30 cm: £0.01\n40 cm: £0.01', '- 30 cm: £0.0127\n- 40 cm: £0.0111\n\nThe 40 cm pizza is cheaper.', PIZZAS],
     ['0.0111', 'The **40 cm** pizza is cheaper, at £0.0111.', PIZZAS],
+    // Lists in another order, or with other numbers in them.
+    ['[3, 7, 19, 21, 42, 56, 88]', 'Sorted: 3, 7, 21, 19, 42, 56, 88', SORT],
+    ['[3, 7, 19, 21, 42, 56, 88]', 'Sorted: 42, 7, 19, 3, 88, 21, 56', SORT],
+    ['[3, 7, 19, 21, 42, 56, 88]', 'Sorted: 3, 7, 19, 21, 56, 88', SORT],
+    ['[2, 3, 5, 7, 11, 13, 17, 19]', '2, 3, 5, 7, 9, 11, 13, 17, 19', PRIMES],
+    ['[2, 3, 5, 7, 11, 13, 17, 19]', '2, 3, 5, 7, 11, 13 and 17', PRIMES],
     // A minus counts.
     ['-7', '5 - 12 = 7', 'What is 5 - 12?'],
     ['7', '12 - 5 = -7', 'What is 12 - 5?'],
@@ -307,6 +330,23 @@ test('an answer that states a result is told apart from one that explains someth
     [`Here is a recipe for 4 people:\n\n1. Mix 200 g of flour with 300 ml of milk.\n2. ${'Stir it well. '.repeat(10)}\n3. Fry them for 2 minutes.\n\nEnjoy!`, 'How do I make pancakes for 4 people?'],
     [`There were three reasons for that. ${'Banks had lent too much money. '.repeat(8)}`, 'Why was there a crisis in 2008?'],
   ]) assert.equal(statesResult(answer, question), false, answer);
+});
+
+test('an answer with one result is told apart from one with a list or a table of them', () => {
+  for (const [text, question = COST] of [
+    ['It is £397.80.'],
+    ['- Pens: £7.05\n- Bread: £3.60\n\nThat makes **£10.65**.'],
+    ['1. Divide by 3.\n2. Multiply by 4: 32.26'],
+    ['It is there 3 times, as letters 3, 8 and 9.', "How many r's are in strawberry?"],
+    ['The film ends at 21:57.', FILM],
+    ['a | b is 7'],
+  ]) assert.equal(hasOneResult(text, question), true, text);
+  for (const [text, question = COST] of [
+    ['| Month | Balance |\n|---|---|\n| 1 | £1,012.00 |\n| 2 | £822.12 |\n\nIt takes 7 months.'],
+    ['The numbers are 2, 3, 5, 7, 11, 13, 17 and 19.', PRIMES],
+    ['They are:\n\n- 2 March\n- 9 March\n- 16 March', 'When are the first Mondays in March?'],
+    ['- Ann: £43.75\n- Ben: £21.88\n- Cleo: £21.87\n\nI hope that helps!', 'Split £87.50 between Ann, who pays half, Ben and Cleo.'],
+  ]) assert.equal(hasOneResult(text, question), false, text);
 });
 
 test('a program that works with the numbers of the question is told apart from one with a made-up example', () => {

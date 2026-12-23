@@ -513,6 +513,7 @@ async function write({ chat: target, reply, controller }, { engine: used, model:
   const release = lock(target.id);
   const saving = setInterval(() => save(target), 2000);
   const { fix } = target.messages.at(-2);
+  const limited = used.kind === 'openrouter' || usedModel.remote;
   save(target).then(showState);
   await answer({
     engine: used,
@@ -522,11 +523,12 @@ async function write({ chat: target, reply, controller }, { engine: used, model:
     history: target.messages.slice(0, -1),
     instructions: settings.instructions,
     context: contextSize(settings, { kind: used.kind }, usedModel, computer.memoryGB),
+    limited,
     signal: controller.signal,
     run: (code, signal) => runner.run(code, signal),
     test: settings.testPages || fix ? (html, signal) => testPage(html, { signal }) : undefined,
     // Only from online to this computer, never the other way: what is written here must not leave it unasked.
-    spare: used.kind === 'openrouter' || usedModel.remote ? findSpare : undefined,
+    spare: limited ? findSpare : undefined,
     onChange: () => view.refresh(reply),
   });
   clearInterval(saving);
