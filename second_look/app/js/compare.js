@@ -40,14 +40,22 @@ const SPELLED = new Map([
 ].flatMap((words, number) => words.split(' ').map((word) => [word, number])));
 
 // An answer that begins with yes or no, in the same languages, and code that prints nothing else.
-const VERDICT = /(?:^|\n\s*\n)[^\p{L}\d]*(?:(yes|ja|oui|s[iíì]|sim|true)|no|nein|non|não|nee|false)(?![\p{L}\d])/iu;
-const PRINTED_VERDICT = /(?<![\p{L}\d])(?:(yes|true)|no|false)[\s.!)]*$/iu; // At the end of a line.
+// "Si" is a yes in front of a comma only, and an "if" in "Si un stylo coûte …". "No problem!" says nothing.
+const YES_OR_NO = String.raw`(?:(yes|ja|oui|sí|sì|sim?(?=\W*(?:$|\n)|\s*[,.!:;*–—]|\s+-)|true)|no(?!\s+(?:problem|worries|matter|doubt)\b)|nein|non|não|nee|false)(?![\p{L}\d])`;
+const VERDICT = new RegExp(String.raw`(?:^|\n\s*\n)[^\p{L}\d]*${YES_OR_NO}`, 'iu');
+const PRINTED_VERDICT = new RegExp(String.raw`(?<![\p{L}\d])${YES_OR_NO}[\s.!)]*$`, 'iu'); // At the end of a line.
 const NOT = /(?<!\p{L})(not|no|\p{L}+n['’]t|nicht|kein\p{L}*|pas|non|não|niet|geen)(?!\p{L})/iu;
 
-// Questions that want a yes or no, or someone: "Is £40 enough?" and "Who pays more?". But not "Can you add 3 and 4?", "Do 28 × 1.35 for me" or "Was kosten 28 Stifte?".
-const FOR_WORDS = new RegExp(String.raw`(?:^|[.!?¿:\n]\s*|^(?:if|when|wenn|si|se|als) .*?,\s*)(?:(?:is|are|am|were|do(?=\s+(?:i|we|they|these|those)\b|\s+\p{L}[^.!?:\n]*\?)|does|did|can|could|will|would|has|have|should)(?!\s+you\b)`
-  + String.raw`|was(?!\s(?:ist|sind|war|kost|mach|wär|wird|ergibt|bekomm|zahl|muss))|who|whose|wer|wem|wessen|qui|qui[eé]n(?:es)?|chi|quem|ist|sind|war|waren|hat|habe|haben|kann|können|reicht|reichen|gibt`
-  + String.raw`|est|est-ce|sont|peut|puis-je|es|son|era|hay|puedo|basta|bastan|è|sono|posso|bastano|é|são|há|zijn|kan|heb|heeft)(?!\p{L})`, 'iu');
+// Polite ways to ask for something else than a yes: "Can you …", "Does anyone know …", "Can I get the total …", "Können Sie mir …", "Kan je me …".
+const POLITE = String.raw`(?!\s+(?:you|(?:some|any)(?:one|body)\s+(?:please\s+)?(?:tell|help|explain|calculate|work|know|say|give)|(?:i|we)\s+(?:please\s+)?(?:have|get|see|know)\s+the\s+(?:sum|total|result|answer|number|price|cost|average|mean|difference))\b)`;
+const POLITE_KANN = String.raw`(?!\s+(?:(?:sie|du|ihr|man|jemand)\s+)?(?:mir|uns|bitte)\b)`;
+const POLITE_KAN = String.raw`(?!\s+(?:je|jij|u|iemand)\s+(?:me|mij|ons|even)\b)`;
+const ASKS_YOU = /(?:^|[.!?¿:\n]\s*)(?:(?:can|could|will|would) you|kannst du|können sie|könntest du|könnten sie|(?:peux|pourrais)-tu|(?:pouvez|pourriez)-vous|(?:me )?puedes?|(?:me )?podrías?|puoi|può|potresti|k[au]n (?:je|jij|u)|kunt u|zou (?:je|u))(?!\p{L})/iu;
+
+// Questions that want a yes or no, or someone: "Is £40 enough?" and "Who pays more?". But not "Do 28 × 1.35 for me" or "Was kosten 28 Stifte?".
+const FOR_WORDS = new RegExp(String.raw`(?:^|[.!?¿:\n]\s*|^(?:if|when|wenn|si|se|als) .*?,\s*)(?:(?:is|are|am|were|do(?=\s+(?:i|we|they|these|those)\b|\s+\p{L}[^.!?:\n]*\?)|does|did|can|could|will|would|has|have|should)${POLITE}`
+  + String.raw`|was(?!\s(?:ist|sind|war|kost|mach|wär|wird|ergibt|bekomm|zahl|muss))|who|whose|wer|wem|wessen|qui|qui[eé]n(?:es)?|chi|quem|ist|sind|war|waren|hat|habe|haben|(?:kann|können)${POLITE_KANN}|reicht|reichen|gibt`
+  + String.raw`|est|est-ce|sont|peut|puis-je|es|son|era|hay|puedo|basta|bastan|è|sono|posso|bastano|é|são|há|zijn|kan${POLITE_KAN}|heb|heeft)(?!\p{L})`, 'iu');
 // Words for comparing two things, and questions that ask which of them is it.
 const COMPARED = 'more|less|fewer|better|worse|cheaper|larger|bigger|greater|smaller|higher|lower|longer|shorter|faster|slower|older|younger|earlier|later|heavier|lighter|further|closer'
   + '|mehr|weniger|besser|günstiger|billiger|teurer|größer|kleiner|höher|länger|kürzer|schneller|langsamer|älter|jünger|früher|später|schwerer|leichter'
@@ -243,19 +251,27 @@ export function concludes(outputs, answer, question) {
     const [pick, made] = picksIn([proseOf(answer), output], plain(question));
     return !made || Boolean(pick && pick.option !== made.option);
   }
-  if (!isInWords(answer, question)) return false;
+  if (!isInWords(answer, question) || (ASKS_YOU.test(question) && answer.match(VERDICT)?.[1])) return false; // "Yes, that is £37.80."
   const line = output.split('\n').findLast((one) => PRINTED_VERDICT.test(one));
   if (!line) {
     const [printed, given] = [output, plain(answer)].map(weekdays);
     const isDay = new Set(printed).size === 1 && given.includes(printed[0]);
     return !isDay && !(/^\p{L}+$/u.test(output) && answer.toLowerCase().includes(output.toLowerCase()));
   }
-  // "Enough: true" and "isPrime false" are about the question. "Divisible by 7: true" does not say whether a number is prime.
-  const label = line.replace(PRINTED_VERDICT, '').replace(/(?<=\p{Ll})(?=\p{Lu})/gu, ' ').toLowerCase().match(/\p{L}{4,}/gu) ?? [];
-  if (label.length && !label.some((word) => /^(answer|result)$/.test(word) || question.toLowerCase().includes(word.slice(0, 5)))) return true;
+  // "Enough: true" is about the question. "Divisible by 7: true" does not say whether 91 is a prime number.
+  const by = line.match(/(?:(?<!\p{L})(?:by|durch|par|por|per|door)|%)\s*(\d+)/iu)?.[1];
+  if (by && !numbers(question).includes(by)) return true;
+  const isYes = saysYes(answer, question);
+  return isYes !== undefined && isYes !== Boolean(line.match(PRINTED_VERDICT)[1]);
+}
+
+/** Whether an answer says yes to a question, also as in "91 is not a prime number". Undefined if that is not clear. */
+function saysYes(answer, question) {
   const said = answer.match(VERDICT);
-  const isYes = said ? Boolean(said[1]) : !NOT.test(proseOf(answer).split(/\n|[.!?;](?=\s|$)/).findLast((one) => /\p{L}/u.test(one)) ?? '');
-  return isYes !== Boolean(line.match(PRINTED_VERDICT)[1]);
+  if (said) return Boolean(said[1]);
+  const words = question.toLowerCase().match(/\p{L}{5,}/gu) ?? [];
+  const last = proseOf(answer).toLowerCase().split(/\n|[.!?;](?=\s|$)/).findLast((one) => words.some((word) => one.includes(word)));
+  return last && !NOT.test(last.slice(0, Math.min(...words.map((word) => last.indexOf(word)).filter((at) => at >= 0))));
 }
 
 /** True when an answer begins with yes and code printed false, or the other way round. */

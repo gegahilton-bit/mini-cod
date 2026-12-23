@@ -376,12 +376,15 @@ test('the result of an answer can be told in one line', () => {
 
 test('answers that come down to yes, no or a name are noticed, and code that says the opposite', () => {
   for (const text of ['Yes, it is.', '**No**, 91 = 7 × 13.', '✅ Yes!', 'Ja, das ist so.', 'Nein.', 'Oui, bien sûr.', 'Sí, lo es.', 'Não.', 'I worked it out.\n\nNo, it is not.']) assert.equal(isInWords(text, COST), true, text);
-  for (const text of ['It is 45.', 'Nobody knows.', 'Yesterday was a Friday.', 'Sicher ist das 45.', 'There is no result.', '']) assert.equal(isInWords(text, COST), false, text);
+  for (const text of ['Si, 91 è primo.', 'Sim. É isso.', '**Si**']) assert.equal(isInWords(text, COST), true, text);
+  for (const text of ['Si un stylo coûte 1,35 €, 28 coûtent 37,80 €.', 'No problem! It is £37.80.', 'It is 45.', 'Nobody knows.', 'Yesterday was a Friday.', 'Sicher ist das 45.', 'There is no result.', '']) assert.equal(isInWords(text, COST), false, text);
   for (const question of [
     IS_PRIME, 'Are 5 hours enough for 480 km?', 'I have £40. Is that enough for 28 pens at £1.35?', 'If I have £1,000, can I buy 28 of them at £35.50?', 'Was 9 November 1989 a Thursday?', 'Do I have enough paint for 32 m²?', 'do we have enough paint for 32 m2', 'Do two dice show 7 more often than 8?',
+    'Können sie das mit 40 € bezahlen?', 'Kann ich 28 Stifte kaufen?', 'Can I get 28 pens for £40?', 'Kan ik 28 pennen kopen?', 'Did anyone score more than 40?',
     'Ann earns 5% of £64,000 and Ben 7% of £48,000. Who earns more?', 'Ann earns 5% of £64,000 and Ben 7% of £48,000. Which of them earns more?', 'Reichen 40 € für 28 Stifte zu 1,35 €?', 'Est-ce que 40 € suffisent pour 28 stylos ?', '¿Es 91 un número primo?', 'Is 40 euro genoeg voor 28 pennen?',
   ]) assert.equal(isInWords('That needs 4.8.', question), true, question);
   for (const question of [
+    'Können Sie mir sagen, was 28 Stifte kosten?', 'Kann mir jemand sagen, was 28 Stifte kosten?', 'Kan u me zeggen wat 28 pennen kosten?', 'Could someone please work out 28 times 1.35?', 'Can I have the sum of 3 and 4?',
     COST, FILM, PRIMES, PIZZAS, 'What is 15% more than £80?', 'Can you tell me what 15% of £80 is?', 'Do 28 times 1.35 in your head', 'Do the maths: what is 28 times 2?', 'Was kosten 28 Stifte zu 1,35 €?', 'What was the price before 20% was taken off?', 'How much more is 10 × 1.35 than 9 × 1.40?', 'Quel est le prix de 28 stylos à 1,35 € ?', 'Someone who pays £5 a day pays how much in 28 days?',
   ]) assert.equal(isInWords('That is 4.8.', question), false, question);
   for (const [output, text] of [['false', 'Yes, 91 is a prime number.'], ['true', 'No, it is not.'], ['No', '**Yes**, it is.'], ['true', 'Let me see.\n\nNo.']]) assert.equal(opposes([output], text), true, `${output} | ${text}`);
@@ -408,6 +411,22 @@ test('a conclusion that the code did not print is the model’s own', () => {
     [DAY, 'Thursday', 'No, it was a Thursday.'], [DAY, '4 (In getDay(), 4 is Thursday.)', 'No, 9 November 1989 was a Thursday.'],
     [EARNS, 'Ben', '**Ben** earns more.'], [PIZZAS, '40 cm', 'The 40 cm pizza is cheaper.'], [PIZZAS, '40 cm', 'The second one is cheaper.'], [COST, '37.8', 'It is £37.80.'], [DRIVE, '', 'Yes.'],
   ]) assert.equal(concludes([output], text, question), false, `${question} | ${output} | ${text}`);
+  // Right answers that this could be mistaken about.
+  for (const [question, output, text] of [
+    ['Combien coûtent 28 stylos à 1,35 € ?', '37.8', 'Si un stylo coûte 1,35 €, alors 28 stylos coûtent 37,80 €.'], ['¿Cuánto cuestan 28 bolígrafos a 1,35 €?', '37.8', 'Si cada bolígrafo cuesta 1,35 €, 28 cuestan 37,80 €.'],
+    ['Welche Länge ist das in Metern?', '37.8', 'SI-Einheiten sind Meter, also 37,80 m.'], [COST, '37.8', 'No problem! It is £37.80.'], [COST, '37.8', 'SIM cards aside, it is £37.80.'],
+    ['Können Sie mir sagen, wie viel 28 Stifte zu 1,35 € kosten?', '37.8', 'Das sind 37,80 €.'], ['Kann mir jemand sagen, was 28 Stifte zu 1,35 € kosten?', '37.8', 'Sie kosten 37,80 €.'],
+    ['Kan je me zeggen hoeveel 28 pennen van € 1,35 kosten?', '37.8', 'Dat is € 37,80.'], ['Can I get the total for 28 pens at £1.35?', '37.8', 'The total is £37.80.'],
+    ['Does anyone know what 28 times 1.35 is?', '37.8', 'It is 37.8.'], ['Can you tell me what 28 times 1.35 is?', '37.8', 'Yes, it is 37.8.'], ['Pouvez-vous me dire combien font 28 fois 1,35 ?', '37.8', 'Oui, 37,8.'],
+    ['Ist 97 eine Primzahl?', 'isPrime: true', 'Ja, 97 ist eine Primzahl.'], ['Ist 97 eine Primzahl?', 'Primzahl: ja', '97 ist eine Primzahl.'], ['Is £40 enough for 28 pens at £1.35 each?', '37.8 <= 40: true', 'Yes, you will have £2.20 left.'],
+    ['Is 97 a prime number?', 'true', '97 is a prime number because it has no divisors other than 1 and itself.'], ['Is 97 a prime number?', 'true', '97 is a prime number. It has no other divisors.'],
+    ['Est-ce que 91 est un nombre premier ?', 'false', '91 n’est pas un nombre premier.'], ['¿Es 91 un número primo?', 'false', '91 no es un número primo.'], ['Is 97 a prime number?', 'true', 'It has only two divisors.'],
+  ]) assert.equal(concludes([output], text, question), false, `${question} | ${output} | ${text}`);
+  // The same in other words and languages has to be noticed.
+  for (const [question, output, text] of [
+    ['Ist 91 eine Primzahl?', 'Teilbar durch 7: true', 'Ja, 91 ist eine Primzahl.'], ['Is 2100 a leap year?', '2100 % 400: false', 'No, 2100 is not a leap year.'], ['Reichen 5 Stunden für 480 km mit 100 km/h?', '4.8', 'Nein, das reicht nicht.'],
+    ['¿Es 91 un número primo?', '7 13', 'Sí, 91 es un número primo.'], ['91 è un numero primo?', '7 13', 'Si, 91 è un numero primo.'], ['Can I get 28 pens at £1.35 for £40?', '37.8', 'Yes, you can.'], ['Können sie 28 Stifte zu 1,35 € mit 40 € bezahlen?', '37.8', 'Nein, das geht nicht.'],
+  ]) assert.equal(concludes([output], text, question), true, `${question} | ${output} | ${text}`);
   assert.equal(concludes([], 'Yes.', DRIVE), false, 'nothing was run');
   assert.equal(concludes(['4.8', 'true'], 'Yes.', DRIVE), false, 'the last run counts');
 });
