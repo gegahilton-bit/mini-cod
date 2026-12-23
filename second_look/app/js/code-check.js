@@ -81,5 +81,5 @@ function prints(tree, method) {
 
 /** False for output that settles nothing, such as an empty one or NaN. */
 export function provesSomething(output) {
-  return !/^(\s|NaN|undefined|null|-?Infinity|\[object \w+\])*$/.test(output);
+  return !/^(\s|NaN|undefined|null|-?Infinity|Invalid Date|\[object \w+\])*$/.test(output);
 }

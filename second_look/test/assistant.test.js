@@ -645,7 +645,7 @@ test('a number with a tiny rounding error is printed as it is, and explained', (
 });
 
 test('code that printed nothing of use proves nothing', () => {
-  for (const output of ['', '\n', 'NaN', 'undefined\nNaN', 'null', '[object Object]', '-Infinity']) assert.equal(provesSomething(output), false, output);
+  for (const output of ['', '\n', 'NaN', 'undefined\nNaN', 'null', '[object Object]', '-Infinity', 'Invalid Date']) assert.equal(provesSomething(output), false, output);
   for (const output of ['0', 'false', 'Sunday', 'Total: NaN of 3', '[ 1, 2 ]']) assert.equal(provesSomething(output), true, output);
 });
 
