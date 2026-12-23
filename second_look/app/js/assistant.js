@@ -276,9 +276,9 @@ async function runCall(call, { results, most, reply, run, signal, onChange }) {
 
 // ---------------------------------------------------------------- checking
 
-/** What code printed that really worked something out. */
+/** What code printed that really worked something out. A program that is `alone` with its result says nothing against an answer. */
 function resultsOf(parts) {
-  return parts.filter((part) => part.type === 'code' && part.ok && part.computed).map((part) => part.output);
+  return parts.filter((part) => part.type === 'code' && part.ok && part.computed && !part.alone).map((part) => part.output);
 }
 
 /** True when an answer gives another result than the code that was run for it, as `contradicts` or `differs` sees it. */
@@ -307,10 +307,10 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
   const programs = [];
   const withText = (text) => reply.parts.flatMap((part) => (part === first ? [...programs, text] : [part]));
   const settle = (text, again) => Object.assign(reply, { parts: withText(text), again });
+  let agreed = null;
   try {
     reply.activity = 'checking';
     onChange();
-    let agreed = null;
     let failed = null;
     for (let tries = 0; tries < MOST_PROGRAMS && !agreed; tries++) {
       const { words, program } = await writeProgram({ ...talk, history: recent, room, run, failed });
@@ -336,7 +336,9 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
   } catch {
     // The answer is already there, so nothing is lost when this is stopped or fails.
   }
-  if (programs.length) settle(first, 'undecided');
+  if (!programs.length) return;
+  if (!agreed) for (const program of programs) program.alone = true;
+  settle(first, 'undecided');
 }
 
 /**

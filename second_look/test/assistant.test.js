@@ -716,7 +716,8 @@ test('a result that was worked out without code is checked with a program', asyn
   assert.deepEqual(await pens([wrong, good, good, right]), [4, 'done', false, 'corrected', 'code,text', right]);
   assert.deepEqual(await pens([right, bad, good]), [3, 'done', false, 'confirmed', 'code,code,text', right], 'one program can be wrong');
   assert.deepEqual(await pens([wrong, good, other, wrong]), [4, 'done', true, 'undecided', 'code,code,text', wrong], 'it is marked');
-  assert.deepEqual(await pens([wrong, good, oops, 'I would rather not.']), [4, 'done', true, 'undecided', 'code,text', wrong], 'one program is enough for that');
+  assert.deepEqual(await pens([wrong, good, oops, 'I would rather not.']), [4, 'done', false, 'undecided', 'code,text', wrong], 'one program is not enough for that');
+  assert.deepEqual(await pens([wrong, good, bad, program('28 * 1.35 * 3')]), [4, 'done', false, 'undecided', 'code,code,code,text', wrong], 'nor are three with different results');
   const more = '28 × 1.35 = 37.80 pounds.\n\nWith the postage, that is 39.90 pounds.';
   assert.deepEqual(await pens([more, good, good, 'no result']), [3, 'done', false, 'undecided', 'code,text', more], 'not another result, but not confirmed');
 
