@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as acorn from '../app/vendor/acorn.js';
-import { calculates, confirms, contradicts, differs, fitsQuestion, hasInput, hasOneResult, statesResult } from '../app/js/compare.js';
+import { calculates, canCompare, confirms, contradicts, differs, fitsQuestion, hasInput, hasOneResult, opposes, saysYesOrNo, statesResult } from '../app/js/compare.js';
 import { parseCode } from '../app/js/runner.js';
 
 const COST = 'How much is it?';
@@ -11,6 +11,8 @@ const FILM = 'A film starts at 19:40 and lasts 137 minutes. When does it end?';
 const PIZZAS = 'Which pizza is cheaper, 30 cm for £9 or 40 cm for £14?';
 const SORT = 'Sort these numbers: 42, 7, 19, 3, 88, 21, 56';
 const PRIMES = 'List all prime numbers below 20.';
+const IS_PRIME = 'Is 91 a prime number?';
+const PARTS = 'What is more, 2/3 or 3/4?';
 const FLIGHT = 'A flight leaves at 22:30 and takes 7 hours 45 minutes. When does it land?';
 
 test('an answer that says something else than the code is found', () => {
@@ -239,6 +241,14 @@ test('an answer is not confirmed when its result is another one, or when it has 
     ['0.0127\n0.0111', '- 30 cm: £0.0127\n- 40 cm: £0.0111\n\nThe 30 cm pizza is cheaper.', PIZZAS],
     ['30 cm: £0.01\n40 cm: £0.01', '- 30 cm: £0.0127\n- 40 cm: £0.0111\n\nThe 40 cm pizza is cheaper.', PIZZAS],
     ['0.0111', 'The **40 cm** pizza is cheaper, at £0.0111.', PIZZAS],
+    ['30 cm is cheaper than 40 cm', 'The 40 cm pizza is cheaper than the 30 cm one.', PIZZAS],
+    ['40 cm is not cheaper', 'The 40 cm pizza is cheaper.', PIZZAS],
+    ['30 cm: £0.0127\n40 cm: £0.0111\n40 cm is cheaper', '**40 cm for £14** (£0.0345 per cm²)', PIZZAS],
+    ['2/3 is more than 3/4', '3/4 is more than 2/3.', PARTS],
+    // Nothing is proven by what only repeats the question.
+    ['91 is not a prime number', 'Yes, 91 is a prime number.', IS_PRIME],
+    ['91 is composite', '91 is a prime number.', IS_PRIME],
+    ['91 is a prime number', '91 is a prime number.', IS_PRIME],
     // Lists in another order, or with other numbers in them.
     ['[3, 7, 19, 21, 42, 56, 88]', 'Sorted: 3, 7, 21, 19, 42, 56, 88', SORT],
     ['[3, 7, 19, 21, 42, 56, 88]', 'Sorted: 42, 7, 19, 3, 88, 21, 56', SORT],
@@ -287,6 +297,41 @@ test('an answer that was written again must not end with what was wrong before',
     ['0\n(In getDay(), 0 is Sunday.)', 'It was a **Wednesday**.', 'The code returns `0` (Sunday), so it was a **Wednesday**.', moon],
     ['28 pens: 37.80', 'They cost £38.70.', '28 pens cost £39.70.', 'How much are 28 pens at £1.35?'],
   ]) assert.equal(confirms(output, answer, question, first), false, `${output} | ${answer}`);
+});
+
+test('a choice is confirmed when the code makes the same one', () => {
+  for (const [output, text, question] of [
+    ['40 cm', 'The 40 cm pizza is cheaper.', PIZZAS],
+    ['40 cm is cheaper than 30 cm', 'The 40 cm pizza is cheaper.', PIZZAS],
+    ['30 cm: £0.0127\n40 cm: £0.0111\n40 cm is cheaper', '- 30 cm: £0.0127\n- 40 cm: £0.0111\n\nThe **40 cm** pizza is cheaper than the 30 cm one.', PIZZAS],
+    ['30 cm: £0.0127\n40 cm: £0.0111\n40 cm is cheaper', 'The 40 cm pizza for £14 is cheaper.', PIZZAS],
+    ['30 cm: £0.0127\n40 cm: £0.0111\n40 cm is cheaper', '**40 cm for £14** (£0.0111 per cm²)', PIZZAS],
+    ['3/4', '3/4 is more than 2/3.', PARTS],
+    ['Friday', '**4 July 2031** will be a Friday.', 'Which day of the week will 4 July 2031 be?'], // This is no choice.
+    ['Friday', 'Der **4. Juli 2031** ist ein Freitag.', 'Welcher Wochentag ist der 4. Juli 2031?'],
+  ]) assert.equal(confirms(output, text, question), true, `${output} | ${text}`);
+});
+
+test('an output is held against an answer only if the two are about the same thing', () => {
+  for (const [output, text, question = COST] of [
+    ['42', 'It is 45.'], ['5', 'There are three.', "How many r's are in strawberry?"], ['Friday', 'It is a **Monday**.'], ['7 x 13', 'Yes, because 91 = 7 × 14.', IS_PRIME],
+    ['30 cm', 'The 40 cm pizza is cheaper.', PIZZAS], ['[3, 7, 21, 19, 42, 56, 88]', '3, 7, 19, 21, 42, 56, 88', SORT],
+  ]) assert.equal(canCompare(output, text, question), true, `${output} | ${text}`);
+  for (const [output, text, question = COST] of [
+    ['true', 'It is 45.'], ['true', 'Yes, 91 is a prime number. Only 1 divides it.', IS_PRIME], ['91 is not a prime number', 'Yes, 91 is a prime number. Only 1 divides it.', IS_PRIME], ['2', 'Yes, 91 is a prime number.', IS_PRIME],
+    ['MCMXCIV', '1994 is **MCMXCIV**.\n\nM = 1000, CM = 900, XC = 90 and IV = 4.', 'What is 1994 in Roman numerals?'], ['0.0127\n0.0111', 'They cost £0.0127 and £0.0111 per cm².\n\nThe 40 cm pizza is cheaper.', PIZZAS],
+  ]) assert.equal(canCompare(output, text, question), false, `${output} | ${text}`);
+});
+
+test('a yes or no at the start of an answer is noticed, and code that says the opposite', () => {
+  for (const text of ['Yes, it is.', '**No**, 91 = 7 × 13.', '✅ Yes!', 'Ja, das ist so.', 'Nein.', 'Oui, bien sûr.', 'Sí, lo es.', 'Não.', 'I worked it out.\n\nNo, it is not.']) assert.equal(saysYesOrNo(text), true, text);
+  for (const text of ['It is 45.', 'Nobody knows.', 'Yesterday was a Friday.', 'Sicher ist das 45.', 'There is no result.', '']) assert.equal(saysYesOrNo(text), false, text);
+  for (const [output, text] of [['false', 'Yes, 91 is a prime number.'], ['true', 'No, it is not.'], ['No', '**Yes**, it is.'], ['true', 'Let me see.\n\nNo.']]) assert.equal(opposes([output], text), true, `${output} | ${text}`);
+  for (const [output, text] of [
+    ['true', 'Yes, 97 is a prime number.'], ['false', 'No.'], ['true', '97 is a prime number.'], ['4.8', 'No, you need 4.8 hours.'], ['No remainder: 0', 'Yes, it can be divided by 7.'], ['', 'Yes.'],
+  ]) assert.equal(opposes([output], text), false, `${output} | ${text}`);
+  assert.equal(opposes([], 'Yes.'), false, 'nothing was run');
+  assert.equal(opposes(['false', 'true'], 'Yes.'), false, 'the last run counts');
 });
 
 test('a calculation in an answer is noticed', () => {
@@ -340,12 +385,15 @@ test('an answer with one result is told apart from one with a list or a table of
     ['It is there 3 times, as letters 3, 8 and 9.', "How many r's are in strawberry?"],
     ['The film ends at 21:57.', FILM],
     ['a | b is 7'],
+    ['There are three.', "How many r's are in strawberry?"],
   ]) assert.equal(hasOneResult(text, question), true, text);
   for (const [text, question = COST] of [
     ['| Month | Balance |\n|---|---|\n| 1 | £1,012.00 |\n| 2 | £822.12 |\n\nIt takes 7 months.'],
     ['The numbers are 2, 3, 5, 7, 11, 13, 17 and 19.', PRIMES],
     ['They are:\n\n- 2 March\n- 9 March\n- 16 March', 'When are the first Mondays in March?'],
     ['- Ann: £43.75\n- Ben: £21.88\n- Cleo: £21.87\n\nI hope that helps!', 'Split £87.50 between Ann, who pays half, Ben and Cleo.'],
+    ['Yes, 97 is a prime number.', 'Is 97 a prime number?'],
+    ['noitadommocca', "Spell 'accommodation' backwards."],
   ]) assert.equal(hasOneResult(text, question), false, text);
 });
 

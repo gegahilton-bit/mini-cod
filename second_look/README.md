@@ -55,8 +55,8 @@ A model on your own computer has no limits. Online, OpenRouter gives a free
 account [50 requests a day and 20 a minute](https://openrouter.ai/docs/api/reference/limits),
 and this app does not get around that. A simple question takes one request, and
 running code, checking a result or fixing a page takes more. The line under the
-message box shows how many are left. The best of both is an online model with one on your computer in
-reserve:
+message box shows how many are left. The best of both is an online model with one on
+your computer in reserve:
 
 * When the minute's requests are used up, the app waits and goes on by itself.
 * When the day's requests are used up, or there is no internet, the model on your
@@ -90,10 +90,14 @@ question ──► model ──► writes code? ──► sandbox runs it ──
   agree, it writes the answer again with their result. If they do not, the answer
   stays. The line under it tells you when code does not confirm the answer, or when
   one program gave another result than the others. A program with made-up numbers does
-  not count. The look takes one more request in most cases, and also works with models
-  that cannot call tools. Tables and long lists from code are left out, because two
-  programs hardly ever print the same one. Online, where only so many requests a day
-  are free, a result from code is not checked again unless the answer says something else.
+  not count.
+* **What it can compare** is a number, a day, a date, a time, or a choice such as "the
+  40 cm pizza". A yes or no can be wrong even if its numbers are right, so it is never
+  called confirmed, and neither is an answer in words. Tables and long lists from code
+  are left out, because two programs hardly ever print the same one.
+* **What it costs** is one more request in most cases. Online, where only so many
+  requests a day are free, a result from code is not checked again unless the answer
+  says something else. The look also works with models that cannot call tools.
 * **Pages** run in two nested sandboxed frames. They cannot reach the app, your
   chats or your settings, and can load only a short list of well-known libraries,
   fonts and picture sites. Every loop, and every function that calls itself, gets a

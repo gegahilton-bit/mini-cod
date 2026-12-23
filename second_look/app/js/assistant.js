@@ -4,7 +4,7 @@
 // a model on this computer carries on.
 
 import { withoutRounding } from './code-check.js';
-import { calculates, confirms, contradicts, differs, fitsQuestion, hasInput, hasOneResult, statesResult } from './compare.js';
+import { calculates, canCompare, confirms, contradicts, differs, fitsQuestion, hasInput, hasOneResult, opposes, saysYesOrNo, statesResult } from './compare.js';
 import { costOf, fitMessages, shorten, takeNewest } from './context.js';
 import { EngineError } from './engines.js';
 import { fenceLoosePage, findPage, loadParser, replaceFence } from './pages.js';
@@ -120,7 +120,7 @@ export async function answer({ engine, model, think, history, instructions, cont
         if (written) await lookAgain(reply, { ...current, ...written, history: chat, tools, run });
       }, 'answer');
       reply.mismatch = isOff(reply.parts, question, contradicts);
-      if (!reply.mismatch && !reply.again && isOff(reply.parts, question, differs)) reply.again = 'undecided';
+      if (!reply.mismatch && !reply.again && [differs, opposes].some((isOther) => isOff(reply.parts, question, isOther))) reply.again = 'undecided';
       if (test) await checkPage(reply, { request: asked, test, persist, signal, onChange });
     }
     reply.status = 'done';
@@ -320,12 +320,12 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
     let failed = null;
     for (let tries = 0; tries < MOST_PROGRAMS && !agreed; tries++) {
       const { words, program } = await writeProgram({ ...talk, history: recent, room, run, failed });
-      const flaw = words && (await flawOf(program, question, chat));
+      const flaw = words && (await flawOf(program, { question, chat, answer: first.text }));
       if (!words || (flaw && failed)) break; // Two in a row that are of no use: there is nothing to work out, or the model cannot do it.
       failed = flaw ? { words, flaw } : null;
       if (failed) continue;
       if (![...reply.parts, ...programs].some(({ code }) => code === program.code)) programs.push(program);
-      if (confirms(program.output, first.text, question)) return settle(first, 'confirmed');
+      if (confirms(program.output, first.text, question)) return saysYesOrNo(first.text) ? null : settle(first, 'confirmed');
       if (found.some((output) => confirms(output, withoutRounding(program.output), question))) agreed = program;
       found.push(program.output);
     }
@@ -371,13 +371,14 @@ async function writeProgram({ history, room, run, failed, ...talk }) {
   return { words: `\`\`\`javascript\n${code}\n\`\`\``, program: { type: 'code', code, ...(await run(code, talk.signal)) } };
 }
 
-/** What is wrong with a program that is to check a result, or nothing. */
-async function flawOf(program, question, chat) {
+/** Why a program is of no use for checking an answer, or nothing. */
+async function flawOf(program, { question, chat, answer }) {
   if (!program) return 'There is no code in that.';
   const { code, ok, computed, output } = program;
   if (!ok) return `It failed: ${shorten(output, 200)}`;
   if (!computed) return `It did not work anything out. It printed: ${shorten(output, 200)}`;
-  return fitsQuestion(parseCode(await loadParser(), code), question, chat) ? '' : 'It has numbers of its own instead of those in the question.';
+  if (!fitsQuestion(parseCode(await loadParser(), code), question, chat)) return 'It has numbers of its own instead of those in the question.';
+  return canCompare(output, answer, question) ? '' : `It does not print what the question asks for. It printed: ${shorten(output, 200)}`;
 }
 
 /** Tries out the page in an answer, if there is one, and puts a repaired version in its place. */

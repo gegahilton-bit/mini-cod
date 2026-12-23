@@ -709,6 +709,13 @@ test('code can be wrong too, so its result is checked with another program', asy
   assert.deepEqual(await ask6times7('6 * 7', ['It is 42.', 'no result']), [3, false, '', 'code,text', 'It is 42.']);
   const list = 'They are:\n\n- 42\n- 48';
   assert.deepEqual(await ask6times7('[6 * 7, 6 * 8]', [list], { question: 'How much are 6 times 7 and 6 times 8?' }), [2, false, '', 'code,text', list], 'lists hardly ever come out the same');
+  // Yes, no and words cannot be compared, so nothing is said about them. Only the opposite of what the code says is noticed.
+  const isMore = { question: 'Is 6 times 7 more than 40?' };
+  assert.deepEqual(await ask6times7('6 * 7 > 40', ['Yes, it is.'], isMore), [2, false, '', 'code,text', 'Yes, it is.']);
+  assert.deepEqual(await ask6times7('6 * 7 > 40', ['No, it is less.'], isMore), [2, false, 'undecided', 'code,text', 'No, it is less.']);
+  assert.deepEqual(await ask6times7('6 * 7', ['No, 42 is less.', program('6 * 7')], isMore), [3, false, '', 'code,text', 'No, 42 is less.'], 'the number is right, but the answer is wrong');
+  assert.deepEqual(await ask6times7('6 * 7', ['Yes, it is 42.', program('6 * 7 > 40'), program('6 * 7 > 40')], isMore), [4, false, '', 'code,text', 'Yes, it is 42.']);
+  assert.deepEqual(await ask6times7("'abc'.split('').reverse().join('').repeat(1 * 1)", ['cba'], { question: 'Spell "abc" backwards.' }), [2, false, '', 'code,text', 'cba']);
   const file = `How much is 6 times 7?\n${'1,2,3\n'.repeat(400)}`;
   assert.deepEqual(await ask6times7('6 * 7', ['It is 42.'], { question: file }), [2, false, '', 'code,text', 'It is 42.'], 'not when there is a long file to work on');
 
@@ -761,6 +768,13 @@ test('a result that was worked out without code is checked with a program', asyn
     ['code without end', 2, [text('```js\n28 * 1.35;\n'), end('length')]], ['far too much code', 2, `\`\`\`js\n${Array.from({ length: 200 }, (_, i) => `28 * 1.35 + ${i};`).join('\n')}\n\`\`\``],
     ['no connection', 2, new EngineError('unreachable', 'Gone.')], ['a limit', 2, Object.assign(new EngineError('limit', 'Enough.'), { turnedDown: true })],
   ]) assert.deepEqual(await pens([wrong, ...turns]), [count, 'done', false, '', 'text', wrong], what);
+
+  // A right number does not make a yes or no right, so it is not confirmed. A wrong number is noticed.
+  const isEnough = { question: 'Is £40 enough for 28 pens at £1.35?' };
+  const [yes, no] = ['Yes, 28 × 1.35 = 37.80 pounds.', 'No, 28 × 1.35 = 40.80 pounds.'];
+  assert.deepEqual(await pens([yes, good], isEnough), [2, 'done', false, '', 'text', yes]);
+  assert.deepEqual(await pens([yes, program('28 * 1.35 <= 40'), program('40 >= 28 * 1.35')], isEnough), [3, 'done', false, '', 'text', yes], 'and no number confirms it');
+  assert.deepEqual(await pens([no, good, other, yes], isEnough), [4, 'done', false, 'corrected', 'code,code,text', yes]);
 
   assert.deepEqual(await pens([wrong], { context: 1000 }), [1, 'done', false, '', 'text', wrong], 'no room');
   assert.deepEqual(await pens([wrong], { run: undefined }), [1, 'done', false, '', 'text', wrong], 'nothing to run code with');

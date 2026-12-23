@@ -39,6 +39,12 @@ const SPELLED = new Map([
   'eleven elf onze undici', 'twelve zwölf douze doce dodici doze twaalf',
 ].flatMap((words, number) => words.split(' ').map((word) => [word, number])));
 
+// An answer that begins with yes or no, in the same languages, and code that prints nothing else.
+const VERDICT = /(?:^|\n\s*\n)[^\p{L}\d]*(?:(yes|ja|oui|s[iíì]|sim|true)|no|nein|non|não|nee|false)(?![\p{L}\d])/iu;
+const NOT = /(?<!\p{L})(not|no|\p{L}+n['’]t|nicht|kein\p{L}*|pas|non|não|niet|geen)(?!\p{L})/iu;
+// Questions with a choice, such as "6 eggs for £1.75 or 10 eggs for £2.80?". "Which day is that?" is none.
+const CHOICE = /(?<!\p{L})(or|better|best|cheaper|cheapest|larger|largest|bigger|biggest|oder|ou|o|(which|welche\p{L}*|quel(le)?s?|lequel|laquelle|cu[áa]l(es)?|qual[ei]?|welke?)(?!\s\p{L}*(day|date|month|year|time|tag|datum|monat|jahr|zeit|jour|mois|année|heure|dia|día|fecha|mes|año|hora|giorno|data|anno|ora|dag|maand)))(?!\p{L})/iu;
+
 // Roots, multiples of π, and sizes put together from two units, such as 5 feet 11 inches.
 const UNCLEAR = /[π√]|\\(pi|sqrt)\b|\d\s?['′’]\s?\d\d?\s?["″”]|\d\s?(feet|foot|ft|yards?|miles?|stone|pounds?|lbs?|dollars?|euros?|cups?|gallons?|quarts?|pints?|k?m|kg|l)\b\.?(,|\s|and)*\d/i;
 
@@ -122,17 +128,10 @@ export function confirms(output, answer, question, before = '') {
   const saidIn = (text) => resultsIn(text).filter((one) => !isWritten(one) && (isResult(one) || !isMeant(one)));
   if (!saidIn(given).length) given = inDigits(given);
 
-  // "The 40 cm pizza is cheaper" says nothing new. It is a choice, and the code has to make the same one.
-  const choiceOf = (parts, find) => {
-    const end = parts.findLast((part) => resultsIn(part).length) ?? '';
-    return find(end).length ? [] : resultsIn(end);
-  };
-  const chosen = choiceOf(boldIn(given).some((part) => resultsIn(part).length) ? boldIn(given) : given.split('\n'), saidIn);
-  if (chosen.length) {
-    const made = choiceOf(printed.split('\n'), newIn);
-    const isIn = (these) => (one) => these.some((other) => agree(one, other, isExactly));
-    if (!made.length || !chosen.every(isIn(made)) || !made.every(isIn(chosen))) return false;
-    if (!results.length) return true;
+  const chosen = isChoice(question, given) && choiceIn(partsOf(given), saidIn);
+  if (chosen) { // Then the answer need not have all of the numbers that led to the choice.
+    const said = saidIn(given);
+    return isSameChoice(chosen, choiceIn(printed.split('\n'), newIn)) && (!results.length || !said.length || said.some(isResult));
   }
 
   const endOf = (text) => {
@@ -145,6 +144,42 @@ export function confirms(output, answer, question, before = '') {
   return end.some((one) => last.some((other) => agree(one, other))) && (!isConverted || end.every(isResult))
     && results.every((one) => !all.some(({ kind }) => kind === one.kind) || all.some((other) => agree(one, other)))
     && !end.some((one) => !isResult(one) && endOf(earlier).some((other) => agree(one, other)));
+}
+
+/** Whether an answer can come down to numbers that are in the question already: some of them, or all of them in order. */
+const isChoice = (question, given) => CHOICE.test(question) || given.search(LIST) >= 0;
+
+/** What the end of a text picks from the question, as in "The 40 cm pizza is cheaper". Null when it says something new there. */
+function choiceIn(parts, newIn) {
+  const end = parts.findLast((part) => resultsIn(part).length);
+  return !end || newIn(end).length ? null : { picks: resultsIn(end), isNot: NOT.test(end) };
+}
+
+/** "40 cm" is the same choice as "40 cm is cheaper than 30 cm", but not as "30 cm is cheaper than 40 cm". In a list, nothing may be missing. */
+function isSameChoice(one, other) {
+  if (!other || one.isNot !== other.isNot || !agree(one.picks[0], other.picks[0], isExactly)) return false;
+  const [few, many] = [one.picks, other.picks].sort((a, b) => a.length - b.length);
+  return (few.length < 3 || few.length === many.length) && few.every((pick) => many.some((also) => agree(pick, also, isExactly)));
+}
+
+/**
+ * Whether an output can be held against an answer: both have a result that is not in the question, or both make a
+ * choice. "true" and "97 is a prime number" say nothing about any other answer.
+ */
+export function canCompare(output, answer, question) {
+  const [printed, given] = [plain(withoutRounding(output)), proseOf(answer)];
+  const newIn = (text) => resultsIn(text).filter(isNewTo(question));
+  if (isChoice(question, given) && choiceIn(partsOf(given), newIn)) return Boolean(choiceIn(printed.split('\n'), newIn));
+  return newIn(printed).length > 0 && [given, inDigits(given)].some((text) => newIn(text).length > 0);
+}
+
+/** Whether an answer begins with yes or no. Its numbers can be right then, and still the answer wrong. */
+export const saysYesOrNo = (answer) => VERDICT.test(answer);
+
+/** True when an answer begins with yes and code printed false, or the other way round. */
+export function opposes(outputs, answer) {
+  const [printed, said] = [outputs.at(-1) ?? '', answer].map((text) => text.match(VERDICT));
+  return Boolean(printed && said) && /^\P{L}*\p{L}+\P{L}*$/u.test(outputs.at(-1)) && Boolean(printed[1]) !== Boolean(said[1]);
 }
 
 /** False when an answer has numbers of a printed list in another order, or with others in between. It may also repeat a list from the question. */
@@ -163,6 +198,8 @@ function hasSameLists(given, printed, asked) {
 }
 
 const boldIn = (text) => [...text.matchAll(/\*\*(.+?)\*\*/g)].map(([, part]) => part);
+/** Where to look for what an answer says in the end: in what is in bold, or else in its lines. */
+const partsOf = (text) => (boldIn(text).some((part) => resultsIn(part).length) ? boldIn(text) : text.split('\n'));
 const EQUALS = /[=≈]|\\approx\b/;
 
 /**
@@ -188,11 +225,14 @@ export function statesResult(answer, question) {
   return [lines[0], lines.at(-1), ...boldIn(text)].some(isNews) || (text.length < 200 && isNews(inDigits(text)));
 }
 
-/** True when an answer comes down to one result. Where it has a table or a list of them, another program hardly ever prints the same. */
+/**
+ * True when an answer comes down to one result. "Yes, 97 is a prime number" has none, and where there is a table or
+ * a list of them, another program hardly ever prints the same.
+ */
 export function hasOneResult(answer, question) {
   const text = proseOf(answer);
-  const last = text.split('\n').findLast((line) => resultsIn(line).some(isNewTo(question))) ?? '';
-  return !/^\s*\|.+\|\s*$/m.test(text) && !/^\s*[-*+•]\s/.test(last) && !(last.match(LIST) ?? []).some((list) => list.match(/\d+(?:\.\d+)?/g).length > 3);
+  const [last] = [text, inDigits(text)].map((all) => all.split('\n').findLast((line) => resultsIn(line).some(isNewTo(question)))).filter(Boolean);
+  return Boolean(last) && !/^\s*\|.+\|\s*$/m.test(text) && !/^\s*[-*+•]\s/.test(last) && !(last.match(LIST) ?? []).some((list) => list.match(/\d+(?:\.\d+)?/g).length > 3);
 }
 
 const isNewTo = (question) => {
@@ -377,10 +417,11 @@ function dates(text) {
 
 const withoutDates = (text) => readDates(text, []);
 
-/** Leaves only the day of the dates that are in a month named in the question. */
+/** Leaves only the day of the dates that are in a month named in the question, unless the question has the same date. */
 function withDaysOnly(text, asked) {
-  const known = [...asked.matchAll(/\p{L}{3,}/gu)].map(([word]) => MONTHS.get(word.toLowerCase()));
-  return readDates(text, [], (all, [, month, day]) => (known.includes(month) ? ` ${Number(day)} ` : all));
+  const months = [...asked.matchAll(/\p{L}{3,}/gu)].map(([word]) => MONTHS.get(word.toLowerCase()));
+  const known = dates(asked);
+  return readDates(text, [], (all, [, month, day]) => (months.includes(month) && !dates(all).some((date) => known.some((one) => isSameName(one, date))) ? ` ${Number(day)} ` : all));
 }
 
 /** Puts the dates in a text into `found`, and something else in their place. */
