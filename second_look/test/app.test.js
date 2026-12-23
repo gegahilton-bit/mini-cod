@@ -632,6 +632,25 @@ ${code}
     ]);
   });
 
+  test('code rounds as people do on paper, and it is said where plain JavaScript would not', async () => {
+    const results = await page.evaluate(async () => {
+      const { Runner } = await import('/js/runner.js');
+      const runner = new Runner();
+      const codes = [
+        'const tiles = Math.ceil(4.2 * 3.6 / (0.3 * 0.3));\nconsole.log(tiles);',
+        '(new Date(2024, 0, 15).getDate() * 12.3 / 100).toFixed(2)', // Dates and rounding in one.
+        'console.log((2.5).toFixed(1), Math.floor(7.9));',
+        'const corrected = Math.ceil(2.1); corrected',
+        'let sum = 0;\nfor (let i = 0; i < 2e7; i++) sum += Math.floor(i / 3);\nsum',
+      ];
+      const results = [];
+      for (const code of codes) results.push(await runner.run(code));
+      return results.map(({ ok, output }) => [ok, output]);
+    });
+    const note = (what) => `\n(Without a correction, JavaScript gives ${what} here, because of the tiny rounding errors that computers make.)`;
+    assert.deepEqual(results, [[true, `168${note('169 instead of 168')}`], [true, `1.85${note('1.84 instead of 1.85')}`], [true, '2.5 7'], [true, '3'], [true, '66666656666667']]);
+  });
+
   test('code gets the same day of the week west and east of London', async () => {
     for (const timezoneId of ['America/New_York', 'Asia/Tokyo']) {
       const context = await browser.newContext({ timezoneId });

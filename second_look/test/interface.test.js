@@ -18,6 +18,7 @@ test('the tag under an answer only claims what was checked', () => {
   assert.match(describeCheck({ ...plain, parts: [ran], again: 'corrected' }).more[0], /^At first .* so the model wrote it again\. Look/);
   assert.match(describeCheck({ ...plain, parts: [ran], again: 'confirmed' }).more[0], /^The code above was written without looking at the answer, and both give the same result\. Look/);
   assert.match(describeCheck({ ...plain, parts: [ran, ran], again: 'confirmed' }).more[0], /^The last code above was written without/);
+  assert.match(describeCheck({ ...plain, parts: [{ ...ran, alone: true }, ran], again: 'confirmed' }).more[0], /^Two programs .* give the same result, but a third one gave another\. Look/);
   assert.equal(describeCheck({ ...plain, parts: [ran, ran], again: 'undecided' }).kind, 'partly', 'programs that do not confirm the answer');
   assert.equal(describeCheck({ ...plain, parts: [ran, ran], again: 'undecided', mismatch: true }).kind, 'fail');
   assert.equal(describeCheck({ ...plain, parts: [ran, ran], again: 'doubted' }).kind, 'partly', 'other code gave another result');

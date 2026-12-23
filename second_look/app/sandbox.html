@@ -51,9 +51,10 @@
 
   onmessage = async ({ data: { code, before } }) => {
     const start = performance.now();
-    const done = (ok) => postMessage({ ok, output: lines.join('\n'), ms: performance.now() - start });
+    let corrected;
+    const done = (ok) => postMessage({ ok, output: lines.join('\n'), ms: performance.now() - start, corrected });
     try {
-      if (before) new Function(before)();
+      if (before) corrected = new Function(before)();
       const AsyncFunction = (async () => {}).constructor;
       const value = await new AsyncFunction(code)();
       const last = value === undefined ? '' : show(value);

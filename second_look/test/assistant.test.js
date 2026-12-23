@@ -704,7 +704,8 @@ test('code can be wrong too, so its result is checked with another program', asy
   };
   assert.deepEqual(await ask6times7('6 * 7', ['It is 42.', program('7 * 6')]), [3, false, 'confirmed', 'code,code,text', 'It is 42.']);
   assert.deepEqual(await ask6times7('6 * 8', ['It is 48.', program('6 * 7'), program('7 * 6'), 'It is 42.']), [5, false, 'doubted', 'code,code,code,text', 'It is 42.'], 'two against one, so it is said');
-  assert.deepEqual(await ask6times7('6 * 7', ['It is 42.', program('6 * 8'), program('7 * 6')]), [4, false, 'confirmed', 'code,code,code,text', 'It is 42.'], 'the other program can be wrong as well');
+  assert.deepEqual(await ask6times7('6 * 7', ['It is 42.', program('6 * 8'), program('7 * 6'), program('2 * 3 * 7')]), [5, false, 'confirmed', 'code,code,code,code,text', 'It is 42.'], 'the other program can be wrong as well');
+  assert.deepEqual(await ask6times7('6 * 7', ['It is 42.', program('6 * 8'), program('7 * 6'), program('8 * 6')]), [5, false, 'doubted', 'code,code,code,code,text', 'It is 42.'], 'two against two');
   assert.deepEqual(await ask6times7('6 * 7', ['It is 42.', program('6 * 8'), program('6 * 9'), 'no result']), [5, false, 'doubted', 'code,code,code,text', 'It is 42.'], 'nothing is settled');
   assert.deepEqual(await ask6times7('6 * 7', ['It is 42.', 'no result']), [3, false, '', 'code,text', 'It is 42.']);
   const list = 'They are:\n\n- 42\n- 48';
@@ -713,9 +714,18 @@ test('code can be wrong too, so its result is checked with another program', asy
   const isMore = { question: 'Is 6 times 7 more than 40?' };
   assert.deepEqual(await ask6times7('6 * 7 > 40', ['Yes, it is.'], isMore), [2, false, '', 'code,text', 'Yes, it is.']);
   assert.deepEqual(await ask6times7('6 * 7 > 40', ['No, it is less.'], isMore), [2, false, 'undecided', 'code,text', 'No, it is less.']);
-  assert.deepEqual(await ask6times7('6 * 7', ['No, 42 is less.', program('6 * 7')], isMore), [3, false, '', 'code,text', 'No, 42 is less.'], 'the number is right, but the answer is wrong');
-  assert.deepEqual(await ask6times7('6 * 7', ['Yes, it is 42.', program('6 * 7 > 40'), program('6 * 7 > 40')], isMore), [4, false, '', 'code,text', 'Yes, it is 42.']);
+  assert.deepEqual(await ask6times7('6 * 7', ['No, 42 is less.'], isMore), [2, false, '', 'code,text', 'No, 42 is less.'], 'the number is right, but the answer is wrong');
+  assert.deepEqual(await ask6times7('6 * 7', ['It is 42, which is less.'], isMore), [2, false, '', 'code,text', 'It is 42, which is less.']);
   assert.deepEqual(await ask6times7("'abc'.split('').reverse().join('').repeat(1 * 1)", ['cba'], { question: 'Spell "abc" backwards.' }), [2, false, '', 'code,text', 'cba']);
+  // A choice is compared as well, as long as it is clear which one it is.
+  const which = { question: 'Which is more, 6 times 7 or 5 times 8?' };
+  const [six, five, sixToo, fiveToo] = ["'6 times 7'.repeat(1 * 1)", "'5 times 8'.repeat(1 * 1)", "'6 times 7' + ''.repeat(1 * 1)", "'5 times 8' + ''.repeat(1 * 1)"];
+  const [right, wrong] = ['**6 times 7** is more.', '**5 times 8** is more.'];
+  assert.deepEqual(await ask6times7(six, [right, program(sixToo)], which), [3, false, 'confirmed', 'code,code,text', right]);
+  assert.deepEqual(await ask6times7(six, [wrong, program(sixToo), right], which), [4, false, 'corrected', 'code,code,text', right]);
+  assert.deepEqual(await ask6times7(five, [wrong, program(six), program(sixToo), right], which), [5, false, 'doubted', 'code,code,code,text', right], 'code can choose the wrong one');
+  assert.deepEqual(await ask6times7(six, [wrong], { ...which, context: 1000 }), [2, false, 'undecided', 'code,text', wrong], 'no room to look again');
+  assert.deepEqual(await ask6times7(six, ['The first one is more.'], which), [2, false, '', 'code,text', 'The first one is more.'], 'not when it is unclear');
   const file = `How much is 6 times 7?\n${'1,2,3\n'.repeat(400)}`;
   assert.deepEqual(await ask6times7('6 * 7', ['It is 42.'], { question: file }), [2, false, '', 'code,text', 'It is 42.'], 'not when there is a long file to work on');
 
@@ -748,7 +758,9 @@ test('a result that was worked out without code is checked with a program', asyn
   assert.deepEqual(await pens([right, good], { model: { ...model, tools: false } }), [2, 'done', false, 'confirmed', 'code,text', right], 'a model that cannot call tools');
   assert.deepEqual(await pens([wrong, good, other, right]), [4, 'done', false, 'corrected', 'code,code,text', right]);
   assert.deepEqual(await pens([wrong, good, good, right]), [4, 'done', false, 'corrected', 'code,text', right]);
-  assert.deepEqual(await pens([right, bad, good]), [3, 'done', false, 'confirmed', 'code,code,text', right], 'one program can be wrong');
+  assert.deepEqual(await pens([right, bad, good, other]), [4, 'done', false, 'confirmed', 'code,code,code,text', right], 'one program can be wrong');
+  assert.deepEqual(await pens([right, bad, good, good]), [4, 'done', false, 'confirmed', 'code,code,text', right]);
+  for (const last of [bad, oops, 'no result', new EngineError('unreachable', 'Gone.')]) assert.deepEqual(await pens([right, bad, good, last]), [4, 'done', false, 'doubted', 'code,code,text', right], 'one against one');
   assert.deepEqual(await pens([wrong, good, other, wrong]), [4, 'done', true, 'undecided', 'code,code,text', wrong], 'it is marked');
   assert.deepEqual(await pens([wrong, good, oops, 'I would rather not.']), [4, 'done', false, 'undecided', 'code,text', wrong], 'one program is not enough for that');
   assert.deepEqual(await pens([wrong, good, bad, program('28 * 1.35 * 3')]), [4, 'done', false, 'undecided', 'code,code,code,text', wrong], 'nor are three with different results');

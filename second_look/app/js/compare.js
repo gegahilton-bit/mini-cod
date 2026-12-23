@@ -2,7 +2,7 @@
 // 3 pm, "135" may be 2 hours and 15 minutes, and "2.6667" is 2⅔. So there are two questions to ask here:
 // is the answer surely another result, and is it surely the same one? In case of doubt, both are a no.
 
-import { nodesOf, withoutRounding } from './code-check.js';
+import { nodesOf, withoutCorrections, withoutRounding } from './code-check.js';
 
 // A time of day, such as 15:00, 3:00 p.m. or 3 o'clock.
 const TIME = /(?<![\d:.,/-])([01]?\d|2[0-4])(?::([0-5]\d)(?::[0-5]\d)?(?:\s?[ap]\.?m\b\.?)?|\s?[ap]\.?m\b\.?|\s?o['’]clock)(?![\d:])/gi;
@@ -42,8 +42,27 @@ const SPELLED = new Map([
 // An answer that begins with yes or no, in the same languages, and code that prints nothing else.
 const VERDICT = /(?:^|\n\s*\n)[^\p{L}\d]*(?:(yes|ja|oui|s[iíì]|sim|true)|no|nein|non|não|nee|false)(?![\p{L}\d])/iu;
 const NOT = /(?<!\p{L})(not|no|\p{L}+n['’]t|nicht|kein\p{L}*|pas|non|não|niet|geen)(?!\p{L})/iu;
-// Questions with a choice, such as "6 eggs for £1.75 or 10 eggs for £2.80?". "Which day is that?" is none.
-const CHOICE = /(?<!\p{L})(or|better|best|cheaper|cheapest|larger|largest|bigger|biggest|oder|ou|o|(which|welche\p{L}*|quel(le)?s?|lequel|laquelle|cu[áa]l(es)?|qual[ei]?|welke?)(?!\s\p{L}*(day|date|month|year|time|tag|datum|monat|jahr|zeit|jour|mois|année|heure|dia|día|fecha|mes|año|hora|giorno|data|anno|ora|dag|maand)))(?!\p{L})/iu;
+
+// Questions that want a yes or no, or someone: "Is £40 enough?" and "Who pays more?". But not "Can you add 3 and 4?", "Do 28 × 1.35 for me" or "Was kosten 28 Stifte?".
+const FOR_WORDS = new RegExp(String.raw`(?:^|[.!?¿:\n]\s*|^(?:if|when|wenn|si|se|als) .*?,\s*)(?:(?:is|are|am|were|do(?=\s+(?:i|we|they|these|those)\b|\s+\p{L}[^.!?:\n]*\?)|does|did|can|could|will|would|has|have|should)(?!\s+you\b)`
+  + String.raw`|was(?!\s(?:ist|sind|war|kost|mach|wär|wird|ergibt|bekomm|zahl|muss))|who|whose|wer|wem|wessen|qui|qui[eé]n(?:es)?|chi|quem|ist|sind|war|waren|hat|habe|haben|kann|können|reicht|reichen|gibt`
+  + String.raw`|est|est-ce|sont|peut|puis-je|es|son|era|hay|puedo|basta|bastan|è|sono|posso|bastano|é|são|há|zijn|kan|heb|heeft)(?!\p{L})`, 'iu');
+// Words for comparing two things, and questions that ask which of them is it.
+const COMPARED = 'more|less|fewer|better|worse|cheaper|larger|bigger|greater|smaller|higher|lower|longer|shorter|faster|slower|older|younger|earlier|later|heavier|lighter|further|closer'
+  + '|mehr|weniger|besser|günstiger|billiger|teurer|größer|kleiner|höher|länger|kürzer|schneller|langsamer|älter|jünger|früher|später|schwerer|leichter'
+  + '|plus|moins|meilleure?|mieux|más|menos|mejor|mayor|menor|più|meno|meglio|migliore|maggiore|minore|melhor|maior|meer|minder|beter|goedkoper|groter|langer|sneller';
+const WHICH_ONE = new RegExp(String.raw`(?<!\p{L})(?:which|what|welche\p{L}*|was|quel\p{L}*|lequel|laquelle|qu[eé]|cu[áa]l(?:es)?|quale|qual|cosa|welke?|wat)(?!\p{L})[^.?!\n\d]{0,60}(?<!\p{L})(?:${COMPARED})(?!\p{L})`, 'iu');
+const WHICH = /(?<!\p{L})(?:which(?!\s\w*(?:day|date|month|year|time|number|percentage|amount)\b)|cheapest|best (?:deal|value|buy|offer)|compar\p{L}*|vergleich\p{L}*)(?!\p{L})/iu;
+const HOW_MANY = /(?<!\p{L})(?:how (?:many|much|long|old|far|often|big|tall|heavy|fast)|what(?:['’]s| is| are| was| will be) the (?:sum|total|average|mean|median|number|difference|product|result|price|cost|area|volume|chance|probability|percentage|remainder|value)|wie ?viele?|wie (?:lange|alt|weit|oft|groß|hoch|schwer|schnell)|combien|cu[áa]nt[oa]s?|quant[oiae]s?|hoe ?veel|hoe (?:lang|oud|ver|vaak))(?!\p{L})/iu;
+// "Of" is Dutch for "or", and "o" is Spanish and Italian for it. In front of the options, there are other words of these languages.
+const OR = String.raw`(?<!\p{L})(?:or|vs|versus|oder|ou|eller|czy|lub|nebo|veya|или|або)(?!\p{L})|(?<=(?<!\p{L})(?:wat|welke?|voor)(?!\p{L}).*)\sof\s|(?<=(?<!\p{L})(?:qu[eé]|cu[áa]l|más|più|quale|cosa|che)(?!\p{L}).*)\so\s`;
+const BETWEEN_OPTIONS = new RegExp(String.raw`[;:?!\n]|[.,](?=\s|$)|${OR}|(?<=(?:compar|vergleich).*)(?<!\p{L})(?:and|with|to|und|mit|et|avec|y|con|e|com|en|met)(?!\p{L})`, 'iu');
+const isCompared = (word) => new RegExp(`^(?:${COMPARED}|cheapest|best)$`, 'i').test(word);
+const THAN = /(?<!\p{L})(?:than|als|que|che|dan)(?!\p{L})/iu;
+// Words around a choice that say nothing about it.
+const LINKING = new RegExp('^(?:that|this|these|than|then|with|from|which|while|whereas|since|because|compared|versus|therefore|thus|hence|overall|means|makes|making|would|have|only|just|each|also'
+  + '|about|around|approximately|roughly|nearly|almost|exactly|slightly|option|choice|offer|answer|result|costs?|price|total|unit|grams?|kilo(?:gram)?s?|lit(?:re|er)s?|(?:centi)?met(?:re|er)s?|square|pounds?|pence|euros?|cents?|dollars?'
+  + '|damit|daher|somit|dann|etwa|rund|circa|ungefähr|donc|alors|environ|entonces|para|aproximadamente|quindi|allora|então|portanto)$');
 
 // Roots, multiples of π, and sizes put together from two units, such as 5 feet 11 inches.
 const UNCLEAR = /[π√]|\\(pi|sqrt)\b|\d\s?['′’]\s?\d\d?\s?["″”]|\d\s?(feet|foot|ft|yards?|miles?|stone|pounds?|lbs?|dollars?|euros?|cups?|gallons?|quarts?|pints?|k?m|kg|l)\b\.?(,|\s|and)*\d/i;
@@ -56,7 +75,7 @@ const UNCLEAR = /[π√]|\\(pi|sqrt)\b|\d\s?['′’]\s?\d\d?\s?["″”]|\d\s?(
  * so when the code printed nothing longer, no numbers are compared.
  */
 export function contradicts(outputs, answer, question) {
-  const [output, text, asked] = [outputs.join('\n'), withoutListNumbers(answer), question].map(plain);
+  const [output, text, asked] = [withoutCorrections(outputs.join('\n')), withoutListNumbers(answer), question].map(plain);
   const differs = (find) => {
     const [printed, given, known] = [output, text, asked].map((where) => [...new Set(find(where))]);
     return printed.length === 1 && !given.some((one) => isSameName(one, printed[0])) && given.filter((one) => !known.some((other) => isSameName(one, other))).length === 1;
@@ -126,14 +145,12 @@ export function confirms(output, answer, question, before = '') {
 
   const isResult = (one) => results.some((other) => agree(one, other));
   const saidIn = (text) => resultsIn(text).filter((one) => !isWritten(one) && (isResult(one) || !isMeant(one)));
-  if (!saidIn(given).length) given = inDigits(given);
-
-  const chosen = isChoice(question, given) && choiceIn(partsOf(given), saidIn);
-  if (chosen) { // Then the answer need not have all of the numbers that led to the choice.
-    const said = saidIn(given);
-    return isSameChoice(chosen, choiceIn(printed.split('\n'), newIn)) && (!results.length || !said.length || said.some(isResult));
+  if (isChoice(asked) || (!results.length && !saidIn(given).length)) { // The numbers that led to a choice may be in other units.
+    const [pick, made] = picksIn([given, printed], asked);
+    const said = pick ? saidIn(results.length ? pick.sentence : pick.end) : [];
+    return pick ? pick.option === made?.option && (!said.length || said.some(isResult)) : !isChoice(asked) && isSameList(given, printed);
   }
-
+  if (!saidIn(given).length) given = inDigits(given);
   const endOf = (text) => {
     const isNews = (part) => saidIn(part).length > 0;
     const bold = boldIn(text).filter(isNews);
@@ -146,20 +163,46 @@ export function confirms(output, answer, question, before = '') {
     && !end.some((one) => !isResult(one) && endOf(earlier).some((other) => agree(one, other)));
 }
 
-/** Whether an answer can come down to numbers that are in the question already: some of them, or all of them in order. */
-const isChoice = (question, given) => CHOICE.test(question) || given.search(LIST) >= 0;
-
-/** What the end of a text picks from the question, as in "The 40 cm pizza is cheaper". Null when it says something new there. */
-function choiceIn(parts, newIn) {
-  const end = parts.findLast((part) => resultsIn(part).length);
-  return !end || newIn(end).length ? null : { picks: resultsIn(end), isNot: NOT.test(end) };
+/** The numbers of each option in "Which pizza is cheaper, 30 cm for £9 or 40 cm for £14?", without those that several have. It takes two. */
+function optionsIn(question) {
+  const parts = question.split(BETWEEN_OPTIONS).map(resultsIn);
+  const options = parts.map((part) => part.filter((one) => !parts.some((other) => other !== part && isAmong(one, other)))).filter(({ length }) => length);
+  return options.length > 1 ? options : [];
 }
 
-/** "40 cm" is the same choice as "40 cm is cheaper than 30 cm", but not as "30 cm is cheaper than 40 cm". In a list, nothing may be missing. */
-function isSameChoice(one, other) {
-  if (!other || one.isNot !== other.isNot || !agree(one.picks[0], other.picks[0], isExactly)) return false;
-  const [few, many] = [one.picks, other.picks].sort((a, b) => a.length - b.length);
-  return (few.length < 3 || few.length === many.length) && few.every((pick) => many.some((also) => agree(pick, also, isExactly)));
+/** True for a question that has several options with numbers, and asks for one of them. */
+const isChoice = (question) => (WHICH_ONE.test(question) || ((WHICH.test(question) || new RegExp(OR, 'iu').test(question)) && !HOW_MANY.test(question))) && optionsIn(question).length > 0;
+
+/**
+ * The option that a text picks in the `end`, as in "The 40 cm pizza is cheaper than the other". Null when that is not
+ * clear: it names several, says "not", or has words that are not in the question, such as "more expensive".
+ */
+function pickIn(text, question, options) {
+  const namedIn = (part) => options.filter((option) => resultsIn(part).some((one) => isAmong(one, option)));
+  const wordsIn = (part) => part.toLowerCase().match(/\p{L}{4,}/gu) ?? [];
+  const isAsked = (word) => LINKING.test(word) || question.toLowerCase().includes(word.slice(0, 5));
+  const sentences = text.split(/\n|[.!?;](?=\s|$)/);
+  const at = sentences.findLastIndex((one) => namedIn(one).length);
+  if (at < 0) return null;
+  const sentence = sentences[at];
+  const end = boldIn(sentence).findLast((part) => namedIn(part).length) ?? sentence.split(THAN)[0];
+  // "- 40 cm: £14" may be one line of several. Then no other option may be in the text.
+  const isLine = /^\s*[-*+•]\s/.test(sentence) || (/:/.test(sentence) && namedIn(sentence.split(':')[0]).length > 0) || !resultsIn(end).every((one) => isAmong(one, options.flat()));
+  const [option, ...others] = namedIn(isLine ? text : end);
+  const goesOn = sentences.slice(at + 1).some((later) => wordsIn(later).some((word) => isCompared(word) && isAsked(word))); // "So the small one is cheaper."
+  return option && !others.length && !goesOn && !NOT.test(sentence) && wordsIn(sentence).every(isAsked) ? { option, end, sentence } : null;
+}
+
+const picksIn = (texts, question) => {
+  const options = optionsIn(question);
+  return texts.map((text) => pickIn(text, question, options));
+};
+
+/** True when a text ends with the same numbers in the same order as were printed, such as those of the question, sorted. */
+function isSameList(given, printed) {
+  const list = resultsIn(given.replace(/\*/g, '').match(LIST)?.at(-1) ?? '');
+  const isSame = (other) => list.length === other.length && list.every((one, index) => agree(one, other[index], isExactly));
+  return list.length > 2 && [printed.trim().split('\n').at(-1), printed].map(resultsIn).some(isSame); // On one line, or each on its own.
 }
 
 /**
@@ -167,19 +210,26 @@ function isSameChoice(one, other) {
  * choice. "true" and "97 is a prime number" say nothing about any other answer.
  */
 export function canCompare(output, answer, question) {
-  const [printed, given] = [plain(withoutRounding(output)), proseOf(answer)];
+  const [printed, given, asked] = [withoutRounding(output), withoutListNumbers(withoutCode(answer)), question].map(plain);
+  if (isChoice(asked)) {
+    const [pick, made] = picksIn([given, printed], asked);
+    return Boolean(pick && made) && (pick.option !== made.option || confirms(output, answer, question));
+  }
   const newIn = (text) => resultsIn(text).filter(isNewTo(question));
-  if (isChoice(question, given) && choiceIn(partsOf(given), newIn)) return Boolean(choiceIn(printed.split('\n'), newIn));
-  return newIn(printed).length > 0 && [given, inDigits(given)].some((text) => newIn(text).length > 0);
+  return (newIn(printed).length > 0 && [given, inDigits(given)].some((text) => newIn(text).length > 0)) || confirms(output, answer, question);
 }
 
-/** Whether an answer begins with yes or no. Its numbers can be right then, and still the answer wrong. */
-export const saysYesOrNo = (answer) => VERDICT.test(answer);
+/** True when an answer picks one of the options in a question, false when that is not clear, and null when there is nothing to choose from. */
+export const makesChoice = (answer, question) => (isChoice(plain(question)) ? Boolean(picksIn([proseOf(answer)], plain(question))[0]) : null);
+
+/** Whether an answer comes down to words, such as yes, no or a name. Its numbers can be right then, and still the answer wrong. */
+export const isInWords = (answer, question) => VERDICT.test(answer) || FOR_WORDS.test(question) || (WHICH_ONE.test(question) && !isChoice(plain(question)));
 
 /** True when an answer begins with yes and code printed false, or the other way round. */
 export function opposes(outputs, answer) {
-  const [printed, said] = [outputs.at(-1) ?? '', answer].map((text) => text.match(VERDICT));
-  return Boolean(printed && said) && /^\P{L}*\p{L}+\P{L}*$/u.test(outputs.at(-1)) && Boolean(printed[1]) !== Boolean(said[1]);
+  const output = withoutRounding(outputs.at(-1) ?? '');
+  const [printed, said] = [output, answer].map((text) => text.match(VERDICT));
+  return Boolean(printed && said) && /^\P{L}*\p{L}+\P{L}*$/u.test(output) && Boolean(printed[1]) !== Boolean(said[1]);
 }
 
 /** False when an answer has numbers of a printed list in another order, or with others in between. It may also repeat a list from the question. */
@@ -208,6 +258,10 @@ const EQUALS = /[=≈]|\\approx\b/;
  */
 export function differs(outputs, answer, question) {
   if (contradicts(outputs, answer, question)) return true;
+  if (isChoice(plain(question))) {
+    const [pick, made] = picksIn([proseOf(answer), plain(withoutRounding(outputs.at(-1) ?? ''))], plain(question));
+    return Boolean(pick && made) && pick.option !== made.option;
+  }
   const [result, ...more] = resultsIn(plain(withoutRounding(outputs.join('\n'))));
   if (more.length || result?.kind !== 'number' || !result.written.every((one) => Number.isInteger(one) && Math.abs(one) < 10)) return false;
   const said = resultsIn(inDigits(proseOf(answer)).replace(LIST, ' ')); // Without lists, such as the places of a letter: 3, 5, 7 and 9.
@@ -288,6 +342,7 @@ const signOf = (text, index) => (/(?<![\p{L}\d)\]}%])(?<![\d)\]}%]\s)[-−–][$
 /** A number, and how much its last digit is worth. */
 const measure = (whole, part = '') => ({ value: Number(`${whole.replace(/\D/g, '')}.${part}`), unit: 10 ** -part.length });
 
+const isAmong = (one, others) => others.some((other) => agree(one, other, isExactly));
 const agree = (one, other, isSame = isAbout) => one.means.some((a) => other.means.some((b) => (typeof a === 'string' || typeof b === 'string' ? isSameName(a, b) : isSame(a, b))));
 
 const isSameName = (one, other) => typeof one === typeof other && (one.endsWith(other) || other.endsWith(one)); // A date may be without its year.

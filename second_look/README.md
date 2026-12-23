@@ -20,7 +20,7 @@ goes wrong is sent back to the model to be fixed.
 | # | Feature | Where |
 |---|---------|-------|
 | 1 | Runs open models on your computer with [Ollama](https://ollama.com), LM Studio or llama.cpp, or online with the free models of [OpenRouter](https://openrouter.ai) | `engines.js` |
-| 2 | Works out sums, counts and dates with JavaScript in a sandbox, and shows the code. The result gets a second look: another program has to give the same one | `runner.js`, `code-check.js`, `calendar.js`, `compare.js` |
+| 2 | Works out sums, counts and dates with JavaScript in a sandbox, and shows the code. The result gets a second look: another program has to give the same one | `runner.js`, `code-check.js`, `calendar.js`, `rounding.js`, `compare.js` |
 | 3 | Opens every web page the model writes, uses its buttons and keys, plays it for up to ten minutes in fast motion, and has errors, endless loops, blank screens and dead buttons repaired | `pages.js`, `page-tester.js`, `page-controls.js`, `repair.js`, `patch.js` |
 | 4 | Never leaves you stuck at a limit: a model on your computer can be used as much as you like, and it takes over when the free online requests are used up | `patience.js`, `assistant.js` |
 | 5 | Says under each answer what was checked. Yellow always means "checked" | `check.js` |
@@ -81,16 +81,20 @@ question ──► model ──► writes code? ──► sandbox runs it ──
 * **Code** runs in a worker inside a sandboxed frame, without network, for up to
   five seconds. "Worked out with code" appears only if the code really computed
   something. Code that merely prints an answer does not count, and an answer that
-  gives a different number or day of the week than the code is marked in red. Dates
-  mean days on a calendar here, so they come out the same in every time zone.
+  gives a different number or day of the week than the code is marked in red.
+* **Dates and rounding** work as on a calendar and on paper. In plain JavaScript,
+  "14 March" can become the day before, depending on where you live, and a floor of
+  4.2 by 3.6 metres takes 169 tiles of 30 centimetres instead of 168. Two programs
+  would agree on that mistake, so it is put right before the code runs, and said below
+  the result.
 * **A second look** is for results: those the model worked out in its head, and those
   that came from code, because the code can be wrong as well. The model writes a
   program for the question without being shown its answer. If both give the same
-  result, the answer stays. If not, it writes another program, and when two of them
-  agree, it writes the answer again with their result. If they do not, the answer
-  stays. The line under it tells you when code does not confirm the answer, or when
-  one program gave another result than the others. A program with made-up numbers does
-  not count.
+  result, the answer is confirmed. If not, it writes up to two more, and two have to
+  agree: on the answer, or on another result, and then the model writes the answer
+  again with that. Otherwise the answer stays as it is, and the line under it tells
+  you that code does not confirm it, or that other code gave another result. A program
+  with made-up numbers does not count.
 * **What it can compare** is a number, a day, a date, a time, or a choice such as "the
   40 cm pizza". A yes or no can be wrong even if its numbers are right, so it is never
   called confirmed, and neither is an answer in words. Tables and long lists from code

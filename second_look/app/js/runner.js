@@ -1,8 +1,9 @@
 // Running small pieces of JavaScript for the model, so that sums and counts are worked out, not guessed.
 
 import { countsDays, useCalendar } from './calendar.js';
-import { computes, explainNumbers, nodesOf, provesSomething } from './code-check.js';
+import { computes, explainNumbers, explainRounding, nodesOf, provesSomething } from './code-check.js';
 import { loadParser } from './pages.js';
+import { rounds, useRounding } from './rounding.js';
 import { newId } from './text.js';
 
 const LIMIT = 5000;
@@ -88,9 +89,10 @@ export class Runner {
       }
     }
     try {
-      const result = await this.#send({ code: prepared.runnable, before: countsDays(code) ? `(${useCalendar})();` : '' }, signal);
+      const before = [countsDays(code) && `(${useCalendar})();`, rounds(code) && `return (${useRounding})();`].filter(Boolean).join('\n');
+      const result = await this.#send({ code: prepared.runnable, before }, signal);
       const note = result.ok && (result.output ? prepared.explain(result.output) : '(The code ran but printed nothing. Print the result with console.log.)');
-      const output = [result.output, note].filter(Boolean).join('\n');
+      const output = [result.output, note, result.ok && explainRounding(result.corrected)].filter(Boolean).join('\n');
       return { ok: result.ok, output, ms: Math.round(result.ms), computed: prepared.computed && provesSomething(result.output) };
     } catch (error) {
       signal?.throwIfAborted();

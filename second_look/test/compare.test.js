@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as acorn from '../app/vendor/acorn.js';
-import { calculates, canCompare, confirms, contradicts, differs, fitsQuestion, hasInput, hasOneResult, opposes, saysYesOrNo, statesResult } from '../app/js/compare.js';
+import { calculates, canCompare, confirms, contradicts, differs, fitsQuestion, hasInput, hasOneResult, isInWords, makesChoice, opposes, statesResult } from '../app/js/compare.js';
 import { parseCode } from '../app/js/runner.js';
 
 const COST = 'How much is it?';
@@ -152,7 +152,6 @@ test('an answer that ends with the result of the code is confirmed, however it i
     // A choice between what is in the question.
     ['the 40 cm pizza', 'The 40 cm pizza is cheaper.', PIZZAS],
     ['0.0127\n0.0111\nThe one of 40 cm', '- 30 cm: £0.0127\n- 40 cm: £0.0111\n\nThe **40 cm** pizza is cheaper.', PIZZAS],
-    ['0.0111', 'The 40 cm pizza is cheaper: **£0.0111** per cm².\n\nThat is for £14, not £9.', PIZZAS],
     // Lists.
     ['[3, 7, 19, 21, 42, 56, 88]', 'Sorted: 3, 7, 19, 21, 42, 56, 88', SORT],
     ['Before: [42, 7, 19, 3, 88, 21, 56]\n3 7 19 21 42 56 88', '42, 7, 19, 3, 88, 21 and 56 in order are **3, 7, 19, 21, 42, 56 and 88**.', SORT],
@@ -245,6 +244,17 @@ test('an answer is not confirmed when its result is another one, or when it has 
     ['40 cm is not cheaper', 'The 40 cm pizza is cheaper.', PIZZAS],
     ['30 cm: £0.0127\n40 cm: £0.0111\n40 cm is cheaper', '**40 cm for £14** (£0.0345 per cm²)', PIZZAS],
     ['2/3 is more than 3/4', '3/4 is more than 2/3.', PARTS],
+    ['40 cm', 'The 40 cm pizza is more expensive.', PIZZAS],
+    ['30 cm is more expensive', 'The 30 cm pizza is cheaper.', PIZZAS],
+    ['40 cm', 'Compared to the 40 cm pizza, the 30 cm one is cheaper.', PIZZAS],
+    ['40 cm', 'The 40 cm pizza costs £14. So the smaller one is cheaper.', PIZZAS],
+    ['40 cm', '- **30 cm pizza**: £9\n- **40 cm pizza**: £14\n\nThe first one is cheaper.', PIZZAS],
+    ['0.0127\n0.0111', 'The 30 cm pizza is cheaper, at £0.0111 per cm².', PIZZAS], // The right number does not make the choice right.
+    ['0.0111', 'The 40 cm pizza is cheaper: **£0.0111** per cm².', PIZZAS],
+    ['30 cm: 0.0127\n40 cm: 0.0111', 'The 30 cm pizza is cheaper, at £0.0111 per cm².', PIZZAS],
+    ['0.2917\n0.28', 'Shop A is cheaper, at £0.28 for each egg.', 'Shop A sells 6 eggs for £1.75. Shop B sells 10 eggs for £2.80. Which shop is cheaper?'],
+    ['40 cm', 'Die Pizza mit 40 cm ist teurer.', 'Welche Pizza ist günstiger, 30 cm für 9 € oder 40 cm für 14 €?'],
+    ['0.0127\n0.0111', '- 30 cm: € 0,0127\n- 40 cm: € 0,0111\n\nDe pizza van 30 cm is goedkoper.', 'Wat is goedkoper: 30 cm voor € 9 of 40 cm voor € 14?'],
     // Nothing is proven by what only repeats the question.
     ['91 is not a prime number', 'Yes, 91 is a prime number.', IS_PRIME],
     ['91 is composite', '91 is a prime number.', IS_PRIME],
@@ -306,7 +316,17 @@ test('a choice is confirmed when the code makes the same one', () => {
     ['30 cm: £0.0127\n40 cm: £0.0111\n40 cm is cheaper', '- 30 cm: £0.0127\n- 40 cm: £0.0111\n\nThe **40 cm** pizza is cheaper than the 30 cm one.', PIZZAS],
     ['30 cm: £0.0127\n40 cm: £0.0111\n40 cm is cheaper', 'The 40 cm pizza for £14 is cheaper.', PIZZAS],
     ['30 cm: £0.0127\n40 cm: £0.0111\n40 cm is cheaper', '**40 cm for £14** (£0.0111 per cm²)', PIZZAS],
+    ['Cheaper option: 40 cm for £14', '**The 40 cm pizza is cheaper** at £0.0111 per cm², compared to £0.0127.', PIZZAS],
+    ['40 cm', '1. **Area of the 30 cm pizza:** 706.86 cm²\n2. **Area of the 40 cm pizza:** 1256.64 cm²\n\nThe 40 cm pizza is cheaper per cm².', PIZZAS],
+    ['40 cm² per £: 89.8\n30 cm² per £: 78.5\n40 cm', '- 30 cm: £0.0127\n- 40 cm: £0.0111\n\nThe 40 cm pizza is cheaper.', PIZZAS], // In other units.
+    ['10 eggs for £2.80', "I'll calculate the cost per egg for both options:\n\n**10 eggs for £2.80 is cheaper per egg** at £0.28 per egg, compared to 6 eggs for £1.75 at approximately £0.29 per egg.", 'Which is cheaper per egg: 6 eggs for £1.75 or 10 eggs for £2.80?'],
+    ['40 cm', 'Die Pizza mit 40 cm ist günstiger.', 'Welche Pizza ist günstiger, 30 cm für 9 € oder 40 cm für 14 €?'],
     ['3/4', '3/4 is more than 2/3.', PARTS],
+    ['4', 'In order, they are 1, 3, 4, 7 and 9.\n\nThe median is 4.', 'What is the median of 3, 9, 4, 1, 7?'],
+    // Not a choice, although there is a word for one.
+    ['97', 'The largest prime number between 50 and 100 is 97.', 'Which is the largest prime number between 50 and 100?'],
+    ['22', 'From 1 to 100 there are 22.', 'How many numbers from 1 to 100 are divisible by 7 or by 11?'],
+    ['14', 'The VAT is £14, and without it, the lamp costs £70.', 'A shop sells a lamp for £84, which includes 20% VAT. How much is the VAT?'],
     ['Friday', '**4 July 2031** will be a Friday.', 'Which day of the week will 4 July 2031 be?'], // This is no choice.
     ['Friday', 'Der **4. Juli 2031** ist ein Freitag.', 'Welcher Wochentag ist der 4. Juli 2031?'],
   ]) assert.equal(confirms(output, text, question), true, `${output} | ${text}`);
@@ -315,17 +335,44 @@ test('a choice is confirmed when the code makes the same one', () => {
 test('an output is held against an answer only if the two are about the same thing', () => {
   for (const [output, text, question = COST] of [
     ['42', 'It is 45.'], ['5', 'There are three.', "How many r's are in strawberry?"], ['Friday', 'It is a **Monday**.'], ['7 x 13', 'Yes, because 91 = 7 × 14.', IS_PRIME],
-    ['30 cm', 'The 40 cm pizza is cheaper.', PIZZAS], ['[3, 7, 21, 19, 42, 56, 88]', '3, 7, 19, 21, 42, 56, 88', SORT],
+    ['30 cm', 'The 40 cm pizza is cheaper.', PIZZAS], ['[3, 7, 19, 21, 42, 56, 88]', '3, 7, 19, 21, 42, 56, 88', SORT],
   ]) assert.equal(canCompare(output, text, question), true, `${output} | ${text}`);
   for (const [output, text, question = COST] of [
     ['true', 'It is 45.'], ['true', 'Yes, 91 is a prime number. Only 1 divides it.', IS_PRIME], ['91 is not a prime number', 'Yes, 91 is a prime number. Only 1 divides it.', IS_PRIME], ['2', 'Yes, 91 is a prime number.', IS_PRIME],
     ['MCMXCIV', '1994 is **MCMXCIV**.\n\nM = 1000, CM = 900, XC = 90 and IV = 4.', 'What is 1994 in Roman numerals?'], ['0.0127\n0.0111', 'They cost £0.0127 and £0.0111 per cm².\n\nThe 40 cm pizza is cheaper.', PIZZAS],
+    ['40 cm', 'The 30 cm pizza is more expensive than the 40 cm one.', PIZZAS], ['40 cm', 'The 40 cm pizza is cheaper, not the 30 cm one.', PIZZAS], ['40 cm', 'The 40 cm pizza is cheaper at £0.0111 per cm².', PIZZAS],
   ]) assert.equal(canCompare(output, text, question), false, `${output} | ${text}`);
 });
 
-test('a yes or no at the start of an answer is noticed, and code that says the opposite', () => {
-  for (const text of ['Yes, it is.', '**No**, 91 = 7 × 13.', '✅ Yes!', 'Ja, das ist so.', 'Nein.', 'Oui, bien sûr.', 'Sí, lo es.', 'Não.', 'I worked it out.\n\nNo, it is not.']) assert.equal(saysYesOrNo(text), true, text);
-  for (const text of ['It is 45.', 'Nobody knows.', 'Yesterday was a Friday.', 'Sicher ist das 45.', 'There is no result.', '']) assert.equal(saysYesOrNo(text), false, text);
+test('a clear choice is told apart from an unclear one, and from a question that has none', () => {
+  for (const [text, question, choice] of [
+    ['The 40 cm pizza is cheaper.', PIZZAS, true], ['**40 cm for £14**', PIZZAS, true], ['Both cost about the same.', PIZZAS, false], ['The 40 cm pizza is a better deal.', PIZZAS, false],
+    ['It is 97.', 'Which is the largest prime number between 50 and 100?', null], ['It was a Friday.', 'Which day was 20 July 1969?', null], ['There are 22.', 'How many numbers from 1 to 100 are divisible by 7 or by 11?', null],
+  ]) assert.equal(makesChoice(text, question), choice, `${text} | ${question}`);
+});
+
+test('what JavaScript would have printed without a correction is not taken for a result', () => {
+  const TILES = 'How many tiles of 30 × 30 cm do I need for a floor of 4.2 m by 3.6 m?';
+  const output = '168\n(Without a correction, JavaScript gives 169 instead of 168 here, because of the tiny rounding errors that computers make.)';
+  assert.deepEqual([contradicts, differs].map((find) => find([output], 'You need 169 tiles.', TILES)), [true, true]);
+  assert.deepEqual([contradicts, differs].map((find) => find([output], 'You need 168 tiles.', TILES)), [false, false]);
+  assert.deepEqual([confirms, canCompare].map((is) => is(output, 'You need 169 tiles.', TILES)), [false, true]);
+  assert.deepEqual([confirms, canCompare].map((is) => is(output, 'You need 168 tiles.', TILES)), [true, true]);
+  const note = (text) => `${text}\n(Without a correction, JavaScript gives 39 instead of 40 here, because of the tiny rounding errors that computers make.)`;
+  assert.equal(differs([note('30 cm')], 'The 40 cm pizza is cheaper.', PIZZAS), true);
+  assert.equal(opposes([note('true')], 'No, it is not.'), true);
+});
+
+test('answers that come down to yes, no or a name are noticed, and code that says the opposite', () => {
+  for (const text of ['Yes, it is.', '**No**, 91 = 7 × 13.', '✅ Yes!', 'Ja, das ist so.', 'Nein.', 'Oui, bien sûr.', 'Sí, lo es.', 'Não.', 'I worked it out.\n\nNo, it is not.']) assert.equal(isInWords(text, COST), true, text);
+  for (const text of ['It is 45.', 'Nobody knows.', 'Yesterday was a Friday.', 'Sicher ist das 45.', 'There is no result.', '']) assert.equal(isInWords(text, COST), false, text);
+  for (const question of [
+    IS_PRIME, 'Are 5 hours enough for 480 km?', 'I have £40. Is that enough for 28 pens at £1.35?', 'If I have £1,000, can I buy 28 of them at £35.50?', 'Was 9 November 1989 a Thursday?', 'Do I have enough paint for 32 m²?', 'do we have enough paint for 32 m2', 'Do two dice show 7 more often than 8?',
+    'Ann earns 5% of £64,000 and Ben 7% of £48,000. Who earns more?', 'Ann earns 5% of £64,000 and Ben 7% of £48,000. Which of them earns more?', 'Reichen 40 € für 28 Stifte zu 1,35 €?', 'Est-ce que 40 € suffisent pour 28 stylos ?', '¿Es 91 un número primo?', 'Is 40 euro genoeg voor 28 pennen?',
+  ]) assert.equal(isInWords('That needs 4.8.', question), true, question);
+  for (const question of [
+    COST, FILM, PRIMES, PIZZAS, 'What is 15% more than £80?', 'Can you tell me what 15% of £80 is?', 'Do 28 times 1.35 in your head', 'Do the maths: what is 28 times 2?', 'Was kosten 28 Stifte zu 1,35 €?', 'What was the price before 20% was taken off?', 'How much more is 10 × 1.35 than 9 × 1.40?', 'Quel est le prix de 28 stylos à 1,35 € ?', 'Someone who pays £5 a day pays how much in 28 days?',
+  ]) assert.equal(isInWords('That is 4.8.', question), false, question);
   for (const [output, text] of [['false', 'Yes, 91 is a prime number.'], ['true', 'No, it is not.'], ['No', '**Yes**, it is.'], ['true', 'Let me see.\n\nNo.']]) assert.equal(opposes([output], text), true, `${output} | ${text}`);
   for (const [output, text] of [
     ['true', 'Yes, 97 is a prime number.'], ['false', 'No.'], ['true', '97 is a prime number.'], ['4.8', 'No, you need 4.8 hours.'], ['No remainder: 0', 'Yes, it can be divided by 7.'], ['', 'Yes.'],
@@ -361,6 +408,8 @@ test('a small number may be written as a word', () => {
     ['3', 'There are three.'], ['3', 'One after the t and two at the end, so 3.'], ['3', 'I cannot count letters.'], ['3', 'One of the 3 is at the start, and 2 are at the end.'], ['3', 'Es sind mehrere, an den Stellen 3, 8 und 9.'], ['true', 'There are 2.'], ['3\n8', 'There are 2.'],
   ]) assert.equal(differs([output], answer, question), false, `${output} | ${answer}`);
   assert.equal(contradicts(['3'], 'There are 2.', LETTERS), false);
+  assert.equal(differs(['30 cm: 0.0127\n40 cm: 0.0111', '40 cm'], 'The 30 cm pizza is cheaper.', PIZZAS), true);
+  assert.equal(differs(['30 cm', '40 cm'], 'The 40 cm pizza is cheaper.', PIZZAS), false, 'the last run counts');
 });
 
 test('an answer that states a result is told apart from one that explains something', () => {

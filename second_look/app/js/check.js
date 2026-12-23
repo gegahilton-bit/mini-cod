@@ -24,8 +24,10 @@ export function describeCheck({ status, check, mismatch, again, parts }) {
     return { kind: 'partly', text: 'Worked out with code, but other code gave another result', more: ['Open “Ran code” above and see which one does what you asked for before you rely on the answer.'], problems: [] };
   }
   if (runs.some((run) => run.computed !== false)) {
+    const isSplit = runs.some(({ alone }) => alone);
     const more = [
-      again === 'confirmed' && `The ${runs.length > 1 ? 'last code' : 'code'} above was written without looking at the answer, and both give the same result.`,
+      again === 'confirmed' && !isSplit && `The ${runs.length > 1 ? 'last code' : 'code'} above was written without looking at the answer, and both give the same result.`,
+      again === 'confirmed' && isSplit && 'Two programs that were written without looking at the answer give the same result, but a third one gave another.',
       again === 'corrected' && 'At first the answer gave another result than the code above, so the model wrote it again.',
       !again && 'The code above was run before the answer was given.',
       'Look the code over if a lot depends on it.',

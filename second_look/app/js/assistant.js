@@ -4,7 +4,7 @@
 // a model on this computer carries on.
 
 import { withoutRounding } from './code-check.js';
-import { calculates, canCompare, confirms, contradicts, differs, fitsQuestion, hasInput, hasOneResult, opposes, saysYesOrNo, statesResult } from './compare.js';
+import { calculates, canCompare, confirms, contradicts, differs, fitsQuestion, hasInput, hasOneResult, isInWords, makesChoice, opposes, statesResult } from './compare.js';
 import { costOf, fitMessages, shorten, takeNewest } from './context.js';
 import { EngineError } from './engines.js';
 import { fenceLoosePage, findPage, loadParser, replaceFence } from './pages.js';
@@ -17,7 +17,7 @@ const MOST_RUNS = 6;
 const MOST_ROUNDS = 10; // Including calls that could not be used, such as one for a tool that does not exist.
 const NO_MORE = 'No more code can be run. Answer with what is known.';
 const PROGRAMMER = 'You write short JavaScript programs that work out the answer to a question and print it with console.log. Begin with the numbers or words of the question as variables, and do not make any up. The program has to do all of the working out: never put a result into it yourself. Use Date for days and dates. Write nothing but the code, in one ```javascript block. If there is nothing to work out, because the question asks for a fact, a price or a text, write only: no result';
-const MOST_PROGRAMS = 3; // The first one mostly settles it. If not, it takes two that agree.
+const MOST_PROGRAMS = 3; // The first one mostly settles it. If it gives another result, it takes two that agree.
 const LONGEST_PROGRAM = 1500; // Letters. Those for everyday sums rarely have more than 500.
 const PROGRAM_ROOM = 2000; // Tokens, because some models cannot do without thinking.
 const LITTLE_CHAT = 1000; // Tokens. A question may be about what was said just before.
@@ -291,10 +291,11 @@ function isOff(parts, question, isOther) {
 const hasPage = (text) => Boolean(findPage(fenceLoosePage(text)));
 
 /**
- * Has a result checked: the model writes a program for the question, without being shown its answer. When a
- * program gives the same result, the answer stays as it is. When two programs agree on another one, the model
- * writes the answer again with it. This is also done for a single result that came from code, because the code can
- * be wrong. Where requests are limited, that is done only if the answer says something else than the code.
+ * Has a result checked: the model writes a program for the question, without being shown its answer. When that gives
+ * the same result, the answer stays as it is. When it does not, two programs have to agree: on the answer, or on
+ * another result, and then the model writes the answer again with it. This is also done for a single result that came
+ * from code, because the code can be wrong. Where requests are limited, that is done only if the answer says something
+ * else than the code.
  */
 async function lookAgain(reply, { history, messages, room, results, tools, run, limited, onChange, ...talk }) {
   const question = history.at(-1).text;
@@ -302,9 +303,10 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
   const found = resultsOf(reply.parts);
   const said = hasPage(textOf(reply)) ? '' : textOf(reply);
   const isShort = question.length < LONG_QUESTION;
+  const isPick = makesChoice(said, question);
   const hasResult = found.length
-    ? isShort && !limited && said && hasOneResult(said, question)
-    : calculates(said) || (isShort && statesResult(said, question));
+    ? isShort && !limited && (isPick ?? (hasOneResult(said, question) && !isInWords(said, question)))
+    : isPick ?? (calculates(said) || (isShort && statesResult(said, question)));
   if (!run || room < 2 * LEAST_ROOM || !hasInput(question) || !(hasResult || isOff(reply.parts, question, differs))) return;
 
   const isBacked = found.some((output) => confirms(output, first.text, question)); // Then any other result means that programs disagree.
@@ -313,6 +315,9 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
   const programs = [];
   const withText = (text) => reply.parts.flatMap((part) => (part === first ? [...programs, text] : [part]));
   const settle = (text, again) => Object.assign(reply, { parts: withText(text), again });
+  const setAside = (some) => some.forEach((program) => Object.assign(program, { alone: true }));
+  const others = []; // Programs with another result than the answer.
+  let backing = 0; // How many give the same one.
   let agreed = null;
   try {
     reply.activity = 'checking';
@@ -325,11 +330,19 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
       failed = flaw ? { words, flaw } : null;
       if (failed) continue;
       if (![...reply.parts, ...programs].some(({ code }) => code === program.code)) programs.push(program);
-      if (confirms(program.output, first.text, question)) return saysYesOrNo(first.text) ? null : settle(first, 'confirmed');
+      if (confirms(program.output, first.text, question)) {
+        if (isInWords(first.text, question)) return;
+        backing++;
+        if (backing <= others.length) continue;
+        setAside(others);
+        settle(first, 'confirmed');
+        return;
+      }
       if (found.some((output) => confirms(output, withoutRounding(program.output), question))) agreed = program;
       found.push(program.output);
+      others.push(program);
     }
-    const wish = agreed && { role: 'user', text: `Your result is wrong. This code gives the right one:\n\`\`\`javascript\n${agreed.code}\n\`\`\`\nIt prints:\n${shorten(agreed.output, 500)}\n\nWrite the whole answer again with the right result, without a word about this check.` };
+    const wish = agreed && !backing && { role: 'user', text: `Your result is wrong. This code gives the right one:\n\`\`\`javascript\n${agreed.code}\n\`\`\`\nIt prints:\n${shorten(agreed.output, 500)}\n\nWrite the whole answer again with the right result, without a word about this check.` };
     const left = wish && room - costOf(wish);
     if (left >= LEAST_ROOM && differs([agreed.output], first.text, question)) {
       reply.activity = 'correcting';
@@ -337,14 +350,17 @@ async function lookAgain(reply, { history, messages, room, results, tools, run, 
       const second = { parts: [] };
       const done = await write(second, { ...talk, messages: [...messages, wish], room: left, tools, run, results, most: results.size + 1, onChange });
       const text = done && second.parts.findLast(({ type }) => type === 'text');
-      if (text && confirms(agreed.output, text.text, question, first.text)) return settle(text, isBacked ? 'doubted' : 'corrected');
+      if (text && confirms(agreed.output, text.text, question, first.text)) {
+        settle(text, isBacked ? 'doubted' : 'corrected');
+        return;
+      }
     }
   } catch {
     // The answer is already there, so nothing is lost when this is stopped or fails.
   }
   if (!programs.length) return;
-  if (!agreed) for (const program of programs) program.alone = true;
-  settle(first, isBacked ? 'doubted' : 'undecided');
+  if (!agreed) setAside(programs);
+  settle(first, isBacked || backing ? 'doubted' : 'undecided');
 }
 
 /**

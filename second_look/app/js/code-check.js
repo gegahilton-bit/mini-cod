@@ -62,8 +62,17 @@ export function explainNumbers(tree, output) {
 
 const ROUNDING = 'the tiny rounding errors that computers make';
 
-/** Printed text without what was said about rounding, because that only repeats the results. */
-export const withoutRounding = (output) => output.replace(new RegExp(`\n\\([^\n]*, apart from ${ROUNDING}\\.\\)$`, 'gm'), '');
+/** What to know about the results that rounding.js has put right. */
+export function explainRounding(corrected = new Map()) {
+  const changes = [...corrected].map(([plain, result]) => `${plain} instead of ${result}`);
+  return changes.length ? `(Without a correction, JavaScript gives ${changes.join(', ')} here, because of ${ROUNDING}.)` : '';
+}
+
+const without = (output, words) => output.replace(new RegExp(`\n\\([^\n]*${words} ${ROUNDING}\\.\\)$`, 'gm'), '');
+/** Printed text without what JavaScript would have printed instead. */
+export const withoutCorrections = (output) => without(output, 'because of');
+/** Printed text without all that was said about rounding, because the rest only repeats the results. */
+export const withoutRounding = (output) => without(withoutCorrections(output), 'apart from');
 
 /** Whether code prints what a method such as getDay() returned, just as it is. */
 function prints(tree, method) {
