@@ -545,3 +545,26 @@ test('a program that works with the numbers of the question is told apart from o
   for (const question of ['What is 5 + 5?', 'How long is “strawberry”?', 'How many letters has "word"?', 'Wie lang ist „Straße“?', 'Wie viele e hat »Beere«?', "What is 'madam' backwards?", 'Count the letters of `banana`.', "How many r's are in strawberry?", 'Wie viele Buchstaben hat Donaudampfschiff?']) assert.equal(hasInput(question), true, question);
   for (const question of ['How do I work out VAT?', "What's the point? It's nothing.", 'Explain the theorem of Pythagoras.']) assert.equal(hasInput(question), false, question);
 });
+
+test('long and odd texts are read quickly, because the app stands still meanwhile', () => {
+  const longest = [];
+  for (const size of [3000, 12000]) {
+    for (const bit of ['\n', '\n  ', ' ', '-', '1', '1,', '1/2 ', '12.5% ', '2 h ', '*', 'Si *', '---\n\n', '| 1 | 2 |\n|---|---|\n', 'It is enough, or not of 3. ']) {
+      const long = `It is 42. ${bit.repeat(size / bit.length)}x`;
+      const reads = {
+        answer: () => [contradicts, differs, concludes, opposes].map((find) => find(['42'], long, COST)),
+        output: () => [contradicts, differs, concludes, opposes].map((find) => find([long], 'It is 42.', COST)),
+        question: () => [contradicts, differs, concludes].map((find) => find(['42'], 'It is 42.', long)),
+        'the same result': () => [confirms('42', long, COST), confirms(long, 'It is 42.', COST), confirms('42', 'It is 42.', long), canCompare('42', 'It is 42.', long)],
+        shape: () => [isInWords, hasOneResult, statesResult, makesChoice, resultLine].flatMap((read) => [read(long, COST), read('It is 42.', long)]),
+      };
+      for (const [what, read] of Object.entries(reads)) {
+        const start = performance.now();
+        read();
+        longest.push(performance.now() - start);
+        assert.ok(longest.at(-1) < 2000, `${size} letters of ${JSON.stringify(bit)} as ${what}: ${Math.round(longest.at(-1))} ms`);
+      }
+    }
+  }
+  assert.equal(longest.length, 140);
+});

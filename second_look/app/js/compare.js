@@ -10,7 +10,7 @@ const TIME = /(?<![\d:.,/-])([01]?\d|2[0-4])(?::([0-5]\d)(?::[0-5]\d)?(?:\s?[ap]
 // 12,34,567.50 as in India, 1,234,567.50 or 1.234.567,50 or 1 234 567,50, and 1234567.50.
 const NUMBER = /(\d\d?(?:,\d\d)+,\d{3}(?!\d)|\d{1,3}(?:[.,'’\s]\d{3})+(?!\d)|\d+)(?:[.,](\d+))?/g;
 // Numbers in a row, such as 3, 5, 7 and 9.
-const LIST = /[-−]?\d+(?:\.\d+)?(?:, [-−]?\d+(?:\.\d+)?)+(?:,? (?:and|or|und|oder|et|ou|y|o|e|en) [-−]?\d+(?:\.\d+)?)?/g;
+const LIST = /[-−]?(?<!\d)\d+(?:\.\d+)?(?:, [-−]?\d+(?:\.\d+)?)+(?:,? (?:and|or|und|oder|et|ou|y|o|e|en) [-−]?\d+(?:\.\d+)?)?/g;
 const PERCENT = String.raw`\s?(?:\\?%|per ?cent\b|prozent\b|pour ?cent\b|por ciento\b|per cento\b|procent\b)`;
 
 // Units of time, in seconds or in months, in the languages that are asked for most.
@@ -42,7 +42,7 @@ const SPELLED = new Map([
 // An answer that begins with yes or no, in the same languages, and code that prints nothing else.
 // "Si" is a yes in front of a comma only, and an "if" in "Si un stylo coûte …". "No problem!" says nothing.
 const YES_OR_NO = String.raw`(?:(yes|ja|oui|sí|sì|sim?(?=\W*(?:$|\n)|\s*[,.!:;*–—]|\s+-)|true)|no(?!\s+(?:problem|worries|matter|doubt)\b)|nein|non|não|nee|false)(?![\p{L}\d])`;
-const VERDICT = new RegExp(String.raw`(?:^|\n\s*\n)[^\p{L}\d]*${YES_OR_NO}`, 'iu');
+const VERDICT = new RegExp(String.raw`^[^\p{L}\d]*${YES_OR_NO}`, 'iu');
 const PRINTED_VERDICT = new RegExp(String.raw`(?<![\p{L}\d])${YES_OR_NO}[\s.!)]*$`, 'iu'); // At the end of a line.
 const NOT = /(?<!\p{L})(not|no|\p{L}+n['’]t|nicht|kein\p{L}*|pas|non|não|niet|geen)(?!\p{L})/iu;
 
@@ -50,10 +50,10 @@ const NOT = /(?<!\p{L})(not|no|\p{L}+n['’]t|nicht|kein\p{L}*|pas|non|não|niet
 const POLITE = String.raw`(?!\s+(?:you|(?:some|any)(?:one|body)\s+(?:please\s+)?(?:tell|help|explain|calculate|work|know|say|give)|(?:i|we)\s+(?:please\s+)?(?:have|get|see|know)\s+the\s+(?:sum|total|result|answer|number|price|cost|average|mean|difference))\b)`;
 const POLITE_KANN = String.raw`(?!\s+(?:(?:sie|du|ihr|man|jemand)\s+)?(?:mir|uns|bitte)\b)`;
 const POLITE_KAN = String.raw`(?!\s+(?:je|jij|u|iemand)\s+(?:me|mij|ons|even)\b)`;
-const ASKS_YOU = /(?:^|[.!?¿:\n]\s*)(?:(?:can|could|will|would) you|kannst du|können sie|könntest du|könnten sie|(?:peux|pourrais)-tu|(?:pouvez|pourriez)-vous|(?:me )?puedes?|(?:me )?podrías?|puoi|può|potresti|k[au]n (?:je|jij|u)|kunt u|zou (?:je|u))(?!\p{L})/iu;
+const ASKS_YOU = /(?:^|[.!?¿:\n][^\S\n]*)(?:(?:can|could|will|would) you|kannst du|können sie|könntest du|könnten sie|(?:peux|pourrais)-tu|(?:pouvez|pourriez)-vous|(?:me )?puedes?|(?:me )?podrías?|puoi|può|potresti|k[au]n (?:je|jij|u)|kunt u|zou (?:je|u))(?!\p{L})/iu;
 
 // Questions that want a yes or no, or someone: "Is £40 enough?" and "Who pays more?". But not "Do 28 × 1.35 for me" or "Was kosten 28 Stifte?".
-const FOR_WORDS = new RegExp(String.raw`(?:^|[.!?¿:\n]\s*|^(?:if|when|wenn|si|se|als) .*?,\s*)(?:(?:is|are|am|were|do(?=\s+(?:i|we|they|these|those)\b|\s+\p{L}[^.!?:\n]*\?)|does|did|can|could|will|would|has|have|should)${POLITE}`
+const FOR_WORDS = new RegExp(String.raw`(?:^|[.!?¿:\n][^\S\n]*|^(?:if|when|wenn|si|se|als) .*?,\s*)(?:(?:is|are|am|were|do(?=\s+(?:i|we|they|these|those)\b|\s+\p{L}[^.!?:\n]*\?)|does|did|can|could|will|would|has|have|should)${POLITE}`
   + String.raw`|was(?!\s(?:ist|sind|war|kost|mach|wär|wird|ergibt|bekomm|zahl|muss))|who|whose|wer|wem|wessen|qui|qui[eé]n(?:es)?|chi|quem|ist|sind|war|waren|hat|habe|haben|(?:kann|können)${POLITE_KANN}|reicht|reichen|gibt`
   + String.raw`|est|est-ce|sont|peut|puis-je|es|son|era|hay|puedo|basta|bastan|è|sono|posso|bastano|é|são|há|zijn|kan${POLITE_KAN}|heb|heeft)(?!\p{L})`, 'iu');
 // Words for comparing two things, and questions that ask which of them is it.
@@ -64,8 +64,9 @@ const WHICH_ONE = new RegExp(String.raw`(?<!\p{L})(?:which|what|welche\p{L}*|was
 const WHICH = /(?<!\p{L})(?:which(?!\s\w*(?:day|date|month|year|time|number|percentage|amount)\b)|cheapest|best (?:deal|value|buy|offer)|compar\p{L}*|vergleich\p{L}*)(?!\p{L})/iu;
 const HOW_MANY = /(?<!\p{L})(?:how (?:many|much|long|old|far|often|big|tall|heavy|fast)|what(?:['’]s| is| are| was| will be) the (?:sum|total|average|mean|median|number|difference|product|result|price|cost|area|volume|chance|probability|percentage|remainder|value)|wie ?viele?|wie (?:lange|alt|weit|oft|groß|hoch|schwer|schnell)|combien|cu[áa]nt[oa]s?|quant[oiae]s?|hoe ?veel|hoe (?:lang|oud|ver|vaak))(?!\p{L})/iu;
 // "Of" is Dutch for "or", and "o" is Spanish and Italian for it. In front of the options, there are other words of these languages.
-const OR = String.raw`(?<!\p{L})(?:or|vs|versus|oder|ou|eller|czy|lub|nebo|veya|или|або)(?!\p{L})|(?<=(?<!\p{L})(?:wat|welke?|voor)(?!\p{L}).*)\sof\s|(?<=(?<!\p{L})(?:qu[eé]|cu[áa]l|más|più|quale|cosa|che)(?!\p{L}).*)\so\s`;
-const BETWEEN_OPTIONS = new RegExp(String.raw`[;:?!\n]|[.,](?=\s|$)|${OR}|(?<=(?:compar|vergleich).*)(?<!\p{L})(?:and|with|to|und|mit|et|avec|y|con|e|com|en|met)(?!\p{L})`, 'iu');
+const OR = String.raw`(?<!\p{L})(?:or|vs|versus|oder|ou|eller|czy|lub|nebo|veya|или|або)(?!\p{L})|\sof\s(?<=(?<!\p{L})(?:wat|welke?|voor)(?!\p{L}).*\sof\s)|\so\s(?<=(?<!\p{L})(?:qu[eé]|cu[áa]l|más|più|quale|cosa|che)(?!\p{L}).*\so\s)`;
+const BETWEEN_OPTIONS = new RegExp(String.raw`[;:?!\n]|[.,](?=\s|$)|${OR}|(?<!\p{L})(?:and|with|to|und|mit|et|avec|y|con|e|com|en|met)(?!\p{L})(?<=(?:compar|vergleich).*)`, 'iu');
+const LONGEST_CHOICE = 2000;
 const isCompared = (word) => new RegExp(`^(?:${COMPARED}|cheapest|best)$`, 'i').test(word);
 const THAN = /(?<!\p{L})(?:than|als|que|che|dan)(?!\p{L})/iu;
 // Words around a choice that say nothing about it.
@@ -115,9 +116,9 @@ function shareNumber(text, output, asked) {
 
 /** What the numbers of a text also say: 1/8 is 0.125, "12% more" is 1.12 times as much, and 2 hours and 15 minutes are 135 minutes. */
 function meant(text) {
-  const shares = [...text.matchAll(new RegExp(String.raw`(\d+(?:[.,]\d+)?)${PERCENT}`, 'gi'))].map(([, share]) => Number(share.replace(',', '.')));
+  const shares = [...text.matchAll(new RegExp(String.raw`(?<!\d)(\d+(?:[.,]\d+)?)${PERCENT}`, 'gi'))].map(([, share]) => Number(share.replace(',', '.')));
   return [
-    ...[...text.matchAll(/(\d+)\s*\/\s*(\d+)(?![\d$)\\\s]*[=≈])/g)].map(([, a, b]) => a / b), // Before "=" it is not a result.
+    ...[...text.matchAll(/(?<!\d)(\d+)\s*\/\s*(\d+)(?![\d$)\\\s]*[=≈])/g)].map(([, a, b]) => a / b), // Before "=" it is not a result.
     ...shares.flatMap((share) => [100 + share, 100 - share]),
     ...durations(text).flatMap(({ means }) => means.map(({ value }) => value)),
   ].filter(Number.isFinite).map((value) => String(Number(value.toPrecision(15))));
@@ -178,15 +179,16 @@ export function confirms(output, answer, question, before = '') {
     && !end.some((one) => !isResult(one) && endOf(earlier).some((other) => agree(one, other)));
 }
 
-/** The numbers of each option in "Which pizza is cheaper, 30 cm for £9 or 40 cm for £14?", without those that several have. It takes two. */
+/** The numbers of each option in "Which pizza is cheaper, 30 cm for £9 or 40 cm for £14?", without those that several have. It takes two. A question with a whole file in it has none. */
 function optionsIn(question) {
+  if (question.length > LONGEST_CHOICE) return [];
   const parts = question.split(BETWEEN_OPTIONS).map(resultsIn);
   const options = parts.map((part) => part.filter((one) => !parts.some((other) => other !== part && isAmong(one, other)))).filter(({ length }) => length);
   return options.length > 1 ? options : [];
 }
 
 /** True for a question that has several options with numbers, and asks for one of them. */
-const isChoice = (question) => (WHICH_ONE.test(question) || ((WHICH.test(question) || new RegExp(OR, 'iu').test(question)) && !HOW_MANY.test(question))) && optionsIn(question).length > 0;
+const isChoice = (question) => optionsIn(question).length > 0 && (WHICH_ONE.test(question) || ((WHICH.test(question) || new RegExp(OR, 'iu').test(question)) && !HOW_MANY.test(question)));
 
 /**
  * The option that a text picks in the `end`, as in "The 40 cm pizza is cheaper than the other". Null when that is not
@@ -238,7 +240,13 @@ export function canCompare(output, answer, question) {
 export const makesChoice = (answer, question) => (isChoice(plain(question)) ? Boolean(picksIn([proseOf(answer)], plain(question))[0]) : null);
 
 /** Whether an answer comes down to words, such as yes, no or a name. Its numbers can be right then, and still the answer wrong. */
-export const isInWords = (answer, question) => VERDICT.test(answer) || FOR_WORDS.test(question) || (WHICH_ONE.test(question) && !isChoice(plain(question)));
+export const isInWords = (answer, question) => verdictOf(answer) !== undefined || FOR_WORDS.test(question) || (WHICH_ONE.test(question) && !isChoice(plain(question)));
+
+/** True or false for the first paragraph that begins with a yes or a no, and undefined if there is none. */
+function verdictOf(text) {
+  const verdict = text.split(/\n\s*\n/).map((part) => part.match(VERDICT)).find(Boolean);
+  return verdict && Boolean(verdict[1]);
+}
 
 /**
  * True when an answer comes down to words that the code has not printed: a yes or no, a name, or one of two offers.
@@ -251,7 +259,7 @@ export function concludes(outputs, answer, question) {
     const [pick, made] = picksIn([proseOf(answer), output], plain(question));
     return !made || Boolean(pick && pick.option !== made.option);
   }
-  if (!isInWords(answer, question) || (ASKS_YOU.test(question) && answer.match(VERDICT)?.[1])) return false; // "Yes, that is £37.80."
+  if (!isInWords(answer, question) || (ASKS_YOU.test(question) && verdictOf(answer))) return false; // "Yes, that is £37.80."
   const line = output.split('\n').findLast((one) => PRINTED_VERDICT.test(one));
   if (!line) {
     const [printed, given] = [output, plain(answer)].map(weekdays);
@@ -267,8 +275,8 @@ export function concludes(outputs, answer, question) {
 
 /** Whether an answer says yes to a question, also as in "91 is not a prime number". Undefined if that is not clear. */
 function saysYes(answer, question) {
-  const said = answer.match(VERDICT);
-  if (said) return Boolean(said[1]);
+  const said = verdictOf(answer);
+  if (said !== undefined) return said;
   const words = question.toLowerCase().match(/\p{L}{5,}/gu) ?? [];
   const last = proseOf(answer).toLowerCase().split(/\n|[.!?;](?=\s|$)/).findLast((one) => words.some((word) => one.includes(word)));
   return last && !NOT.test(last.slice(0, Math.min(...words.map((word) => last.indexOf(word)).filter((at) => at >= 0))));
@@ -277,8 +285,8 @@ function saysYes(answer, question) {
 /** True when an answer begins with yes and code printed false, or the other way round. */
 export function opposes(outputs, answer) {
   const output = withoutRounding(outputs.at(-1) ?? '');
-  const [printed, said] = [output, answer].map((text) => text.match(VERDICT));
-  return Boolean(printed && said) && /^\P{L}*\p{L}+\P{L}*$/u.test(output) && Boolean(printed[1]) !== Boolean(said[1]);
+  const [printed, said] = [output, answer].map(verdictOf);
+  return printed !== undefined && said !== undefined && /^\P{L}*\p{L}+\P{L}*$/u.test(output) && printed !== said;
 }
 
 /** False when an answer has numbers of a printed list in another order, or with others in between. It may also repeat a list from the question. */
@@ -333,9 +341,9 @@ export function statesResult(answer, question) {
  * a list of them, another program hardly ever prints the same.
  */
 export function hasOneResult(answer, question) {
-  const text = proseOf(answer);
-  const [last] = [text, inDigits(text)].map((all) => all.split('\n').findLast((line) => resultsIn(line).some(isNewTo(question)))).filter(Boolean);
-  return Boolean(last) && !/^\s*\|.+\|\s*$/m.test(text) && !/^\s*[-*+•]\s/.test(last) && !(last.match(LIST) ?? []).some((list) => list.match(/\d+(?:\.\d+)?/g).length > 3);
+  const [text, isNew] = [proseOf(answer), isNewTo(question)];
+  const [last] = [text, inDigits(text)].map((all) => all.split('\n').findLast((line) => resultsIn(line).some(isNew))).filter(Boolean);
+  return Boolean(last) && !/^[^\S\n]*\|.+\|[^\S\n]*$/m.test(text) && !/^\s*[-*+•]\s/.test(last) && !(last.match(LIST) ?? []).some((list) => list.match(/\d+(?:\.\d+)?/g).length > 3);
 }
 
 /** The last line of an answer that has a result in it, or else its last line. Without the signs for bold text, formulas and lists, and not too long. */
@@ -363,6 +371,7 @@ export function calculates(text) {
 
 /** Everything in a text that can be a result: what is written, and all that it can mean. 15% is 15 or 0.15, and 2:15 may be 135 minutes. */
 function resultsIn(text) {
+  if (!/[\p{L}\d]/u.test(text)) return [];
   const found = [
     ...weekdays(text).map((day) => ({ kind: 'day', written: [day], means: [day] })),
     ...dates(text).map((date) => ({ kind: 'date', written: [date], means: [date] })),
@@ -377,7 +386,7 @@ function resultsIn(text) {
     add(written, means);
     rest = `${rest.slice(0, start)} ${rest.slice(end)}`;
   }
-  rest = rest.replace(/(\d+)\s*\/\s*(\d+)/g, (all, a, b, index, whole) => {
+  rest = rest.replace(/(?<!\d)(\d+)\s*\/\s*(\d+)/g, (all, a, b, index, whole) => {
     add([a, b], [{ value: a / b, unit: 1e-9 }], signOf(whole, index));
     return ' ';
   });
@@ -496,13 +505,16 @@ function plain(text) {
 }
 
 const withoutCode = (text) => text.replace(/```[\s\S]*?(```|$)/g, '');
-const withoutListNumbers = (text) => text.replace(/^\s*(#+\s*)?\d+[.)]\s/gm, '');
+const withoutListNumbers = (text) => text.replace(/^[^\S\n]*(#+[^\S\n]*)?\d+[.)]\s/gm, '');
 const proseOf = (answer) => plain(withoutListNumbers(withoutCode(answer)));
 
 /** Writes small numbers in digits: "three" becomes 3. Those in "twenty-three", "treinta y tres" and "three hundred" are part of another number. */
 const inDigits = (text) => text.replace(/(?<![\p{L}\d-]|(?:ty|\d|\b(?:y|e|et|und|en)) )\p{L}+(?![\p{L}\d-]| (?:hundred|thousand|million|hundert|tausend|cents?|mille|mila|mil|honderd|duizend)\b)/gu, (word) => SPELLED.get(word.toLowerCase()) ?? word);
 const withoutTimes = (text) => text.replace(TIME, ' ');
-const without = (known, list) => list.filter((one) => !known.some((other) => Number(one) === Number(other)));
+const without = (known, list) => {
+  const values = new Set(known.map(Number));
+  return list.filter((one) => !values.has(Number(one)));
+};
 
 /** The days of the week in a text as "day 5", also in "Fri Feb 14 2025". Days that come back, as in "on Fridays", do not count. */
 function weekdays(text) {
@@ -558,7 +570,7 @@ const short = (number) => number.replace(/\D/g, '').replace(/^0+|0+$/g, '');
 /** The lengths of time in a text, such as "2 hours and 15 minutes". Those with months and days are mixed: they have no exact number. */
 function durations(text) {
   const found = [];
-  for (const { 0: all, 1: amount, 2: word, index } of text.matchAll(/(\d[\d.,]*(?<=\d))[\s-]*(\p{L}+)\.?/gu)) {
+  for (const { 0: all, 1: amount, 2: word, index } of text.matchAll(/(?<!\d[.,]*)(\d[\d.,]*(?<=\d))[\s-]*(\p{L}+)\.?/gu)) {
     const [kind, size] = UNITS.find(([,, name]) => name.test(word)) ?? [];
     if (!kind) continue;
     const [[, whole, part]] = amount.matchAll(NUMBER);
