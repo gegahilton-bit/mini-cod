@@ -11,7 +11,7 @@ const NO_NETWORK = /failed to fetch|networkerror|load failed|network request|Fai
  * Turns raw events into problems to fix and notes about what could not be tested.
  * Each problem has `text` for people and `hint`, an extra line for the model that repairs it.
  */
-export function describe(events, prepared, { loaded = true, starts = 1, before, after, tried, hidden = false } = {}) {
+export function describe(events, prepared, { opened = true, loaded = true, starts = 1, before, after, tried = {}, hidden = false, frozen = false } = {}) {
   const { source } = prepared;
   const problems = [];
   const outside = new Set();
@@ -36,7 +36,7 @@ export function describe(events, prepared, { loaded = true, starts = 1, before, 
       const kind = isScript || tag === 'link' || /style/.test(use ?? '') ? 'Put its code inside the page.' : 'There are no other files. Draw it with code or CSS, make the sound with code, or leave it out.';
       add({ kind: 'missing', text: `It needs a file that does not exist: ${file}`, hint: kind });
       noScript ||= isScript;
-    } else if (/^https?:/i.test(url) && siteOf(url)) {
+    } else if (/^(https?|wss?):/i.test(url) && siteOf(url)) {
       outside.add(siteOf(url));
       lostScript ||= isScript;
     }
@@ -47,6 +47,14 @@ export function describe(events, prepared, { loaded = true, starts = 1, before, 
     add(use === 'function'
       ? { kind: 'stuck', text: 'A function that calls itself takes too long, which would freeze the page', ...at(line), hint: 'Use a loop instead, or keep the results that were worked out before.' }
       : { kind: 'stuck', text: 'A loop never ends, which would freeze the page', ...at(line), hint: 'Make sure this loop always finishes, or move its work into requestAnimationFrame.' });
+  }
+
+  if (frozen) {
+    const { use, label } = events.findLast(({ type }) => type === 'uses') ?? { use: 'opened' };
+    add({
+      kind: 'stuck', text: `The page stops responding${FROZEN[use]?.(label) ?? ' while it is used'}`, ...(use === 'button' && lineAt(findButton(source, '', label))),
+      hint: 'Something takes far too long or never ends. Look for a loop in an attribute or a text, for work on a very long list, and for a regular expression with one repetition inside another, such as (a+)+.',
+    });
   }
 
   for (const { type, message, use, lines: way = [], early } of events) {
@@ -125,14 +133,23 @@ export function describe(events, prepared, { loaded = true, starts = 1, before, 
     problems: problems.slice(0, 6),
     notes,
     outside: [...outside],
-    unsure: lostScript,
+    unopened: !opened,
+    unsure: lostScript || (opened && !frozen && !tried), // It may have put something else in its own place, or be busy all the time.
     idle, // The names of all buttons that do nothing.
     unused, // The buttons that nobody could ever click.
     tried: { buttons: tried?.buttons ?? 0, fields: tried?.fields ?? 0, keys: tried?.keys ?? 0, seconds: tried?.seconds ?? 0 },
   };
 }
 
-const WHERE = {
+/** What came last before a page stopped responding. */
+const FROZEN = {
+  opened: () => ' as soon as it opens',
+  button: (label) => ` after a click on “${label}”`,
+  field: (label) => ` after something is entered in “${label}”`,
+};
+
+/** Why code cannot use a name, although it is declared somewhere. */
+export const WHERE = {
   '': 'this code runs before that.',
   part: 'that only counts inside the function or block around it. Declare it outside of them, where all who use it can see it.',
   module: 'nothing outside of a module can see its names. Leave out type="module".',
@@ -350,6 +367,9 @@ function decode(text) {
     return text; // A percent sign that means itself, as in "50%-off.png".
   }
 }
+
+/** What there is to say about a page that was opened, but could not be tried out. */
+export const SILENT = 'It gave no answer after that, so its buttons and keys were not tried.';
 
 /** "3 buttons, 1 box, 10 keys and 2 min of random play in fast motion" */
 export function describeTried({ buttons, fields, keys, seconds = 0 }) {

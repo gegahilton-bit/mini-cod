@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as acorn from '../app/vendor/acorn.js';
-import { askForRepair, isBetter, readRepair, wordsOf } from '../app/js/repair.js';
+import { askForRepair, isBetter, readRepair, whatWentWrong, wordsOf } from '../app/js/repair.js';
 
 const html = `<!DOCTYPE html>
 <html>
@@ -146,4 +146,15 @@ test('which of two pages is better', () => {
   }
   assert.ok(!isBetter(report(idle), report(idle)));
   assert.ok(isBetter(report({ kind: 'idle', text: 'e' }), report(idle)), 'something else is wrong now, so the first problem is gone');
+});
+
+test('a page that could not be tested does not count as better', () => {
+  const tested = { problems: [{ kind: 'missing', text: 'a' }], outside: [], unsure: false, unopened: false };
+  const [silent, unopened, offline] = [{ unsure: true }, { unopened: true }, { unsure: true, outside: ['cdn.example'] }].map((what) => ({ ...tested, problems: [], ...what }));
+  for (const unknown of [silent, unopened, offline]) {
+    assert.ok(!isBetter(unknown, tested));
+    assert.ok(isBetter({ ...unknown, problems: [] }, { ...unknown, problems: tested.problems }), 'both could only be tested in part');
+  }
+  const said = [silent, unopened, offline, tested, { ...tested, problems: [] }].map((report) => whatWentWrong(report).map(({ text }) => text).join());
+  assert.deepEqual(said, ['the page did not answer any more', 'the page did not answer any more', 'the page needs something from cdn.example, which cannot be reached', 'a', '']);
 });

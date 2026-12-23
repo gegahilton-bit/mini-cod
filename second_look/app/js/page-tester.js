@@ -92,6 +92,14 @@ export function pageTester(tools) {
   };
   tools.onStuck = halt; // It would only get stuck again, and each time takes seconds.
 
+  // The guard cannot stop everything, such as a search pattern with too many ways to match. The app notices when nothing is heard any more.
+  const beat = () => {
+    tell('alive');
+    wait(beat, 1000);
+  };
+  tell('opens');
+  wait(beat, 1000);
+
   let moving = false;
   let said = ''; // The message that was opened by the timer that is running.
   let running = null;
@@ -424,7 +432,14 @@ export function pageTester(tools) {
   };
   const useEverything = async () => {
     fast = document.hidden; // Timers are far too slow in a hidden tab.
+    /** In case it is the last that is heard of the page. Browsers only pass it on once the code that is running comes to its end. */
+    const say = (use, element) => {
+      tell('uses', { use, label: element && controls.labelOf(element) });
+      return pause(5);
+    };
+    await say('');
     for (const element of fields().slice(0, 10)) {
+      await say('field', element);
       fill(element, (list) => list[0], true);
       tried.fields++;
     }
@@ -437,9 +452,11 @@ export function pageTester(tools) {
       if (!next) break;
       clicked.add(next);
       tried.buttons++;
+      await say('button', next);
       tap(under(next));
       await pause(40);
     }
+    await say('');
     inspect();
     if (controls.hearsClicks()) tap(place(0.5, 0.5));
     for (const canvas of visible('canvas').slice(0, 2)) {
@@ -603,5 +620,6 @@ export function pageTester(tools) {
   addEventListener('beforeunload', () => {
     halt();
     finish(); // Many games load themselves again when they are over.
+    tell('leaves');
   });
 }

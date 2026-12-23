@@ -117,8 +117,9 @@ export function scriptsIn(html) {
 /**
  * Adds the reporting code and a guard in every loop. `acorn` is the JavaScript parser.
  * Without it, or when a script does not parse, that script is left as it is.
+ * `files` has the addresses that count as parts of the page when an error comes from them, which the app itself has no use for.
  */
-export function preparePage(html, { testing = false, limit = 2500, acorn = null, base = '' } = {}) {
+export function preparePage(html, { testing = false, limit = 2500, acorn = null, base = '', files = [] } = {}) {
   let unreadable = acorn ? false : undefined;
   const declared = new Map();
   const branches = [];
@@ -135,7 +136,7 @@ export function preparePage(html, { testing = false, limit = 2500, acorn = null,
     done = from + code.length;
   }
   guarded += html.slice(done);
-  const setUp = `(${pageHook})(${JSON.stringify({ limit })})`;
+  const setUp = `(${pageHook})(${JSON.stringify({ limit, files })})`;
   const hook = `<base href="${base}"><script>${testing ? `(${pageTester})((${pageControls})(${setUp}))` : setUp}</script>`;
   const at = findStart(guarded);
   const added = hook.split('\n').length - 1;
@@ -253,25 +254,34 @@ export async function loadParser() {
 
 /**
  * Opens a prepared page in a sandboxed frame inside `parent`.
- * `onEvent` receives everything the page reports. Returns { send, focus, close }.
+ * `onEvent` receives everything the page reports. Returns { send, isSent, focus, close }.
+ * `isElsewhere` is only for scripts/check-page.mjs, which opens the page at an address that is not the app's. There it can
+ * have what pages on a server have, such as workers. In the app itself, this would let the page reach the chats.
  */
-export function openPage(parent, prepared, { testing = false, title = 'Page', onEvent = () => {} } = {}) {
+export function openPage(parent, prepared, { testing = false, title = 'Page', isElsewhere = false, onEvent = () => {} } = {}) {
   const frame = document.createElement('iframe');
   frame.title = title;
   frame.setAttribute('sandbox', testing ? 'allow-scripts allow-forms' : 'allow-scripts allow-forms allow-modals allow-pointer-lock allow-downloads');
+  if (isElsewhere) frame.sandbox.add('allow-same-origin');
   if (!testing) frame.allow = 'fullscreen *; autoplay *; focus-without-user-activation *';
   frame.src = 'preview.html';
+  /** The window of the page itself, if it is there. Asking for one that is not there would be an error. */
+  const inside = () => (frame.contentWindow?.length ? frame.contentWindow[0] : null);
+  let sent = false;
   let received = 0;
   const receive = (event) => {
     if (event.data?.from !== 'page') return;
-    if (event.source === frame.contentWindow) frame.contentWindow.postMessage({ html: prepared.html }, '*');
-    else if (testing && event.data.type === 'link') return; // Nobody has clicked.
-    else if (event.source && event.source === frame.contentWindow?.[0] && received++ < 2000) onEvent(tidy(event.data));
+    if (event.source === frame.contentWindow) {
+      frame.contentWindow.postMessage({ html: prepared.html }, '*');
+      sent = true;
+    } else if (testing && event.data.type === 'link') return; // Nobody has clicked.
+    else if (event.source && event.source === inside() && received++ < 2000) onEvent(tidy(event.data));
   };
   addEventListener('message', receive);
   parent.append(frame);
   return {
-    send: (message) => frame.contentWindow?.[0]?.postMessage(message, '*'),
+    send: (message) => inside()?.postMessage(message, '*'),
+    isSent: () => sent,
     // Browsers only let the frame in between pass the focus on, and only once it has the focus itself.
     focus() {
       frame.focus();
@@ -291,15 +301,21 @@ function tidy(data) {
   return { ...data, ...texts, line: Number(data.line) || 0, lines };
 }
 
+/** Chrome does not open a data: address of more than 2 MB, and base64 makes the page a third longer. */
+const LONGEST_PAGE = 1.5e6;
+
 /**
  * Opens a page out of sight, uses it for a few seconds and reports what went wrong.
  * It shows that a page runs without errors, not that it does what was asked for.
+ * For `files` and `isElsewhere`, see preparePage and openPage.
  */
-export async function testPage(html, { signal, parent = document.body } = {}) {
+export async function testPage(html, { signal, parent = document.body, files, isElsewhere } = {}) {
   signal?.throwIfAborted();
-  const prepared = preparePage(html, { testing: true, acorn: await loadParser(), base: document.baseURI });
+  const prepared = preparePage(html, { testing: true, acorn: await loadParser(), base: document.baseURI, files });
   const events = [];
   const waiting = new Map();
+  let away = false; // It is leaving for another address, or loading itself again.
+  let quiet = 0;
   let hidden = document.hidden;
   const noteHidden = () => { hidden ||= document.hidden; };
 
@@ -312,12 +328,28 @@ export async function testPage(html, { signal, parent = document.body } = {}) {
   const page = openPage(box, prepared, {
     testing: true,
     title: 'Page test',
+    isElsewhere,
     onEvent(event) {
+      quiet = 0;
+      if (event.type === 'alive') return;
+      if (event.type === 'opens') away = false;
+      if (event.type === 'leaves') away = true;
       events.push(event);
       waiting.get(event.type)?.(event);
     },
   });
   document.addEventListener('visibilitychange', noteHidden);
+
+  // The page is heard of every second, unless it is busy with something that takes far too long or never ends. Eight seconds
+  // are enough for a slow computer. They are counted in rounds, because one that was asleep says nothing about the page.
+  let frozen = false;
+  let giveUp;
+  const gaveUp = new Promise((resolve) => { giveUp = () => resolve(null); });
+  const watch = setInterval(() => {
+    if (away || ++quiet < 16) return;
+    frozen = events.length > 0 || (page.isSent() && new Blob([prepared.html]).size < LONGEST_PAGE);
+    giveUp();
+  }, 500);
 
   let stop;
   const stopped = new Promise((resolve, reject) => {
@@ -328,10 +360,10 @@ export async function testPage(html, { signal, parent = document.body } = {}) {
   const within = (ms, promise = new Promise(() => {})) => {
     let timer;
     const late = new Promise((resolve) => { timer = setTimeout(resolve, ms, null); });
-    return Promise.race([promise, late, stopped]).finally(() => clearTimeout(timer));
+    return Promise.race([promise, late, stopped, gaveUp]).finally(() => clearTimeout(timer));
   };
   const reply = (type, ms) => within(ms, new Promise((resolve) => waiting.set(type, resolve)));
-  /** Games often load themselves again when they are over. Then the next round is played as well. */
+  /** Uses the page. Games often load themselves again when they are over. Then the next round is played as well. Null if the page never answers. */
   const use = async () => {
     const start = performance.now();
     const left = (time) => time - (performance.now() - start);
@@ -344,7 +376,7 @@ export async function testPage(html, { signal, parent = document.body } = {}) {
       next = await reply('loaded', 300);
     } while (next && left(4500) > 0);
     const rounds = events.slice(from).filter(({ type }) => type === 'tried');
-    return Object.fromEntries(['buttons', 'fields', 'keys', 'seconds'].map((key) => [key, rounds.reduce((sum, round) => sum + (Number(round[key]) || 0), 0)]));
+    return rounds.length ? Object.fromEntries(['buttons', 'fields', 'keys', 'seconds'].map((key) => [key, rounds.reduce((sum, round) => sum + (Number(round[key]) || 0), 0)])) : null;
   };
 
   try {
@@ -353,12 +385,13 @@ export async function testPage(html, { signal, parent = document.body } = {}) {
     page.send({ do: 'look' });
     const before = await reply('looked', 4000);
     const starts = events.filter(({ type }) => type === 'loaded').length;
-    const tried = starts > 2 ? null : await use();
+    const tried = starts > 2 || !before ? null : await use();
     await within(400);
     page.send({ do: 'look' });
     const after = await reply('looked', 4000);
-    return describe(events, prepared, { loaded: Boolean(loaded), starts, before, after, tried, hidden });
+    return describe(events, prepared, { opened: events.length > 0 || frozen, loaded: Boolean(loaded), starts, before, after, tried, hidden, frozen });
   } finally {
+    clearInterval(watch);
     signal?.removeEventListener('abort', stop);
     document.removeEventListener('visibilitychange', noteHidden);
     letGo();

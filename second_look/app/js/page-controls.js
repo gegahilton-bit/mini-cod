@@ -321,7 +321,7 @@ export function pageControls(tools) {
     && (element.matches(USABLE) || listens(element) || listens(element.parentElement) || hasHand(element)) && shown(element));
 
   tools.controls = {
-    all, shown, visible, hears, hearsClicks, hearsAnything, runsCode, worksAlone, use, inspect, hasGone, restart, conclude, usable, USABLE,
+    all, shown, visible, labelOf, hears, hearsClicks, hearsAnything, runsCode, worksAlone, use, inspect, hasGone, restart, conclude, usable, USABLE,
     /** Has to come first. `source` is the page as it was written. */
     read(source) {
       began = tools.now();

@@ -323,6 +323,14 @@ test('the best version is kept when a page cannot be fixed', async () => {
   assert.match(engine.requests[2].messages[1].text, /tried to fix this before.*\n\nIt did not help.*TypeError: a; TypeError: b/);
 });
 
+test('a version that could not be tested does not take the place of one that was', async () => {
+  const engine = script([text(block(page('BAD')))], [text(block(page('SILENT')))], [text(block(page('GOOD')))]);
+  const reply = await ask(engine, { test: tester({ BAD: report('TypeError: a'), SILENT: { ...report(), unsure: true } }) });
+  assert.match(engine.requests[2].messages[1].text, /BAD[\s\S]+It did not help\. With the changes, this went wrong: the page did not answer any more\./);
+  assert.equal(reply.check.state, 'fixed');
+  assert.ok(textOf(reply).includes('GOOD'));
+});
+
 const change = (old, now) => `The cause is this line.\n\nOLD:\n\`\`\`js\n${old}\n\`\`\`\nNEW:\n\`\`\`js\n${now}\n\`\`\``;
 
 test('changed lines are put into the page', async () => {

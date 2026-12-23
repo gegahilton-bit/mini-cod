@@ -1,5 +1,5 @@
 // Serves the app to the browser on this computer. It needs nothing but Node.
-import { createReadStream } from 'node:fs';
+import { createReadStream, readFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import http from 'node:http';
 import { totalmem } from 'node:os';
@@ -18,6 +18,11 @@ const TYPES = {
   '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8',
 };
+
+// The sites that pages written by a model may load something from are in preview.html. Its policy leaves a gap, though: a link that
+// makes Chrome or Edge fetch another page ahead. Since version 152 they hold a page to this list in everything it does.
+const PREVIEW = path.join(ROOT, 'preview.html');
+const SITES = [...new Set(readFileSync(PREVIEW, 'utf8').match(/https:\/\/[\w.-]+/g))].map((site) => `"${site}/*"`).join(' ');
 
 const server = http.createServer(async (request, response) => {
   const send = (status, text, headers = {}) => {
@@ -50,6 +55,7 @@ const server = http.createServer(async (request, response) => {
     'Cache-Control': 'no-cache',
     'Content-Security-Policy': "frame-ancestors 'self'",
     'X-Content-Type-Options': 'nosniff',
+    ...(file === PREVIEW && { 'Connection-Allowlist': `(${SITES});redirects=allow` }),
   });
   if (request.method === 'HEAD') return response.end();
   pipeline(createReadStream(file), response, () => {});

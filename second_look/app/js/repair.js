@@ -132,10 +132,20 @@ function severity({ problems }) {
   return problems.reduce((sum, { kind, text }) => sum + (/^SyntaxError/.test(text) ? 12 : WEIGHT[kind] ?? 3), 0);
 }
 
+/** A page that could not be tested has no problems on its list either. That does not make it better than one that was tested. */
+const isKnown = ({ unsure, unopened }) => !unsure && !unopened;
+
 export function isBetter(report, than) {
+  if (isKnown(than) && !isKnown(report)) return false;
   const difference = severity(report) - severity(than);
   if (difference) return difference < 0;
   return report.problems.map(({ text }) => text).join() !== than.problems.map(({ text }) => text).join();
+}
+
+/** What the model has to know about a version that did not help. */
+export function whatWentWrong({ outside = [], ...report }) {
+  if (report.problems.length || isKnown(report)) return report.problems;
+  return [{ text: outside.length ? `the page needs something from ${listOf(outside)}, which cannot be reached` : 'the page did not answer any more' }];
 }
 
 /**

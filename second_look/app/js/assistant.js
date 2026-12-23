@@ -9,7 +9,7 @@ import { costOf, fitMessages, shorten, takeNewest } from './context.js';
 import { EngineError } from './engines.js';
 import { fenceLoosePage, findPage, loadParser, replaceFence } from './pages.js';
 import { chatPatiently, sleep } from './patience.js';
-import { askForRepair, isBetter, readRepair, withLosses, wordsOf } from './repair.js';
+import { askForRepair, isBetter, readRepair, whatWentWrong, withLosses, wordsOf } from './repair.js';
 import { exactly } from './rounding.js';
 import { TOOL, codeFrom, parseCode } from './runner.js';
 import { estimateTokens, findFences, isStuck, newId } from './text.js';
@@ -451,9 +451,9 @@ async function improve(reply, html, { request, wanted = [], test, persist, signa
   best.report.problems.push(...unseen);
   const first = best.report.problems;
   const settle = (state) => {
-    const { problems, notes, tried, outside, unsure } = best.report;
+    const { problems, notes, tried, outside, unopened, unsure } = best.report;
     check.fixed = best.html === html ? [] : first.filter((old) => !unseen.includes(old) && !problems.some((left) => left.text === old.text));
-    Object.assign(check, { problems, notes, tried, outside, unsure, state: state ?? (problems.length ? 'failed' : check.fixed.length ? 'fixed' : 'passed') });
+    Object.assign(check, { problems, notes, tried, outside, unopened, unsure, state: state ?? (problems.length ? 'failed' : check.fixed.length ? 'fixed' : 'passed') });
   };
   settle(first.length ? 'fixing' : 'passed');
 
@@ -478,7 +478,7 @@ async function improve(reply, html, { request, wanted = [], test, persist, signa
         tried = null;
         words.push(wordsOf(answered));
       } else {
-        tried.problems = next.report.problems;
+        tried.problems = whatWentWrong(next.report);
       }
       settle('fixing');
       onChange();

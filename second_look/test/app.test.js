@@ -16,7 +16,8 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 async function openBrowser() {
   if (parseInt(process.versions.node, 10) < 20) return null; // Playwright would end the whole run.
   try {
-    return await createRequire(import.meta.url)('playwright').chromium.launch();
+    // Like the browsers people use, and unlike the small one for tests, it runs a page and the app around it side by side.
+    return await createRequire(import.meta.url)('playwright').chromium.launch({ args: ['--site-per-process'] });
   } catch {
     return null;
   }
@@ -495,6 +496,38 @@ ${code}
       game('game.style.setProperty("--size", ++clicks);'),
     );
     assert.deepEqual(fine, fine.map(() => []));
+  });
+
+  test('a page that stops responding is found, and others are not blamed', async () => {
+    const endless = '/^(a+)+$/.test("a".repeat(40) + "!");'; // The guard for loops does not notice this one.
+    // Each has a window of its own. In one window, they would share a process, and all stop with the first.
+    const report = async (html, before = '') => {
+      const context = await browser.newContext();
+      const tab = await context.newPage();
+      await tab.goto(url);
+      const result = await tab.evaluate(async ([text, other]) => {
+        const { openPage, preparePage, testPage } = await import('/js/pages.js');
+        if (other) openPage(document.body, preparePage(other));
+        if (other) await new Promise((resolve) => { setTimeout(resolve, 1500); });
+        const { problems, unopened } = await testPage(text);
+        return [...problems.map(({ kind, text: what, line }) => [kind, what, line]), ...(unopened ? ['not opened'] : [])];
+      }, [html, before]);
+      await context.close();
+      return result;
+    };
+    assert.deepEqual(await Promise.all([
+      report('<!doctype html><p>Hi</p>\n<button onclick="while (true) {}">Go</button>'),
+      report(`<!doctype html><p>Hi</p><script>${endless}</script>`),
+      report(`<!doctype html><input id="town"><script>document.getElementById("town").oninput = () => { ${endless} };</script>`),
+      report('<!doctype html><button onclick="location.href = \'about:blank\'">Leave</button>'),
+      report('<!doctype html><p>This page is fine.</p>', `<!doctype html><p>This one is open next to the chat.</p><script>${endless}</script>`),
+    ]), [
+      [['stuck', 'The page stops responding after a click on “Go”', 2]],
+      [['stuck', 'The page stops responding as soon as it opens', undefined]],
+      [['stuck', 'The page stops responding after something is entered in “town”', undefined]],
+      [],
+      ['not opened'],
+    ]);
   });
 
   test('a page that keeps writing to the console does not fill up the memory', async () => {

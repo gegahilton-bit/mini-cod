@@ -57,8 +57,11 @@ test('the tag tells a passed, a fixed, a failed and a half-tested page apart', (
 
   const partly = page({ state: 'passed', unsure: true, outside: ['cdn.example'] });
   assert.equal(partly.kind, 'partly');
-  assert.match(partly.more.join(' '), /cannot reach cdn\.example/);
+  assert.match(partly.more.join(' '), /^The page was opened and tried out: 1 button and 10 keys\. Pages here cannot reach cdn\.example/);
+  assert.deepEqual(page({ state: 'passed', unsure: true, tried: { buttons: 0, fields: 0, keys: 0, seconds: 0 } }).more, ['The page was opened. It gave no answer after that, so its buttons and keys were not tried.']);
   assert.equal(page({ state: 'untested' }).kind, 'none');
+  const unopened = page({ state: 'passed', unopened: true });
+  assert.deepEqual([unopened.kind, unopened.text], ['none', 'Page not tested, because the browser did not open it']);
 
   const unseen = page({ state: 'passed', unseen: true, fixed: [{ text: 'b' }] });
   assert.equal(unseen.kind, 'partly', 'nobody knows whether the problem is gone');

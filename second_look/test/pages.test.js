@@ -103,7 +103,7 @@ test('preparing a page guards its scripts and leaves everything else alone', () 
   assert.ok(prepared.html.includes('while (go()) {globalThis.__loopGuard?.(7);step();}'));
   assert.ok(prepared.html.includes('\nlet x = ;\n</script>'), 'a script with a mistake is left for the browser to report');
   assert.ok(prepared.html.includes('<head lang="a>b"><base href="http://localhost/"><script>('));
-  assert.ok(prepared.html.includes('({"limit":9})'));
+  assert.ok(prepared.html.includes('({"limit":9,"files":[]})'));
   assert.match(prepared.html, /function pageTester\([\s\S]+function pageControls\([\s\S]+function pageHook\(/);
   assert.doesNotMatch(preparePage(html, { acorn }).html, /pageTester|pageControls/, 'a page that is only opened does not need the tester');
   assert.equal(prepared.source, html);
@@ -411,10 +411,26 @@ test('what the sandbox blocks is not blamed on the page', () => {
     { type: 'error', name: 'TypeError', message: 'TypeError: Failed to fetch' },
     { type: 'missing', url: 'https://cdn.other.example/lib.js', tag: 'script' },
     { type: 'error', name: 'ReferenceError', message: 'ReferenceError: Lib is not defined', line: 3 },
+    { type: 'blocked', url: 'wss://chat.example/room', use: 'connect-src' },
   ], prepared, {});
   assert.deepEqual(report.problems, []);
-  assert.deepEqual(report.outside, ['api.weather.example', 'cdn.other.example']);
+  assert.deepEqual(report.outside, ['api.weather.example', 'cdn.other.example', 'chat.example']);
   assert.equal(report.unsure, true);
+});
+
+test('a page that stops responding has a problem, and one that was never opened has not been tested', () => {
+  const prepared = preparePage('<!doctype html>\n<input name="town">\n<button onclick="while (true) {}">Go</button>', { acorn });
+  const frozen = (...events) => describe(events.map((event) => ({ type: 'uses', ...event })), prepared, { frozen: true, loaded: false, before: null, after: null, tried: null });
+  const said = (...events) => frozen(...events).problems.map(({ kind, text, line }) => [kind, text.replace('The page stops responding ', ''), line]);
+  assert.deepEqual(said(), [['stuck', 'as soon as it opens', undefined]]);
+  assert.deepEqual(said({ use: '' }), [['stuck', 'while it is used', undefined]]);
+  assert.deepEqual(said({ use: '' }, { use: 'field', label: 'town' }), [['stuck', 'after something is entered in “town”', undefined]]);
+  assert.deepEqual(said({ use: 'field', label: 'town' }, { use: 'button', label: 'Go' }), [['stuck', 'after a click on “Go”', 3]], 'what came last is to blame');
+  assert.deepEqual([frozen().unsure, frozen().unopened], [false, false], 'that much is certain');
+
+  const never = describe([], prepared, { opened: false, loaded: false, before: null, after: null, tried: null });
+  assert.deepEqual([never.problems, never.unopened, never.unsure], [[], true, false]);
+  assert.equal(describe([], prepared, { tried: null }).unsure, true, 'it does not answer, for example because it has put something else in its place');
 });
 
 test('addresses that make no sense do not stop the test', () => {

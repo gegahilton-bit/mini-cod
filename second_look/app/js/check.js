@@ -1,7 +1,7 @@
 // The line under an answer that says what was checked, and what was not.
 
 import { readable } from './code-check.js';
-import { describeTried } from './page-report.js';
+import { SILENT, describeTried } from './page-report.js';
 import { count, listOf } from './text.js';
 
 const RUNS = 'This shows that the page runs, not that it does everything you asked for.';
@@ -52,9 +52,10 @@ function resultOf(runs) {
   return result && result.length <= 80 && !runs.some(({ alone }) => alone) ? `The code gives: ${result}` : '';
 }
 
-function describePage({ state, problems, notes = [], fixed, tried, outside, unsure, unseen, tooBig, repairStopped, repairError }) {
+function describePage({ state, problems, notes = [], fixed, tried, outside, unopened, unsure, unseen, tooBig, repairStopped, repairError }) {
   if (state === 'testing' || state === 'fixing') return null;
   if (state === 'untested') return { kind: 'none', text: 'Page not tested, because it was stopped first', more: [], problems: [] };
+  if (unopened) return { kind: 'none', text: 'Page not tested, because the browser did not open it', more: [], problems };
   const did = tried ? describeTried(tried) : '';
   const opened = `The page was opened${did ? ` and tried out: ${did}` : ''}.`;
   const blocked = outside.length ? `Pages here cannot reach ${listOf(outside)}, so that part was not tested.` : '';
@@ -74,7 +75,7 @@ function describePage({ state, problems, notes = [], fixed, tried, outside, unsu
       problems,
     };
   }
-  if (unsure) return { kind: 'partly', text: `Page only partly tested${noted}`, more: [opened, blocked].filter(Boolean), problems: remarks };
+  if (unsure) return { kind: 'partly', text: `Page only partly tested${noted}`, more: [did ? opened : `${opened} ${SILENT}`, blocked].filter(Boolean), problems: remarks };
   if (unseen) {
     return {
       kind: 'partly',

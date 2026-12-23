@@ -29,6 +29,7 @@ goes wrong is sent back to the model to be fixed.
 | 8 | Keeps chats in your browser: search, rename, edit and ask again, undo | `store.js`, `sidebar.js` |
 | 9 | Formatted text, tables, maths and coloured code, also while the answer is being written | `markdown.js` |
 | 10 | Light and dark, works on phones and with the keyboard alone | `app.css` |
+| 11 | Works as a [skill for Claude](#as-a-skill-for-claude), and tests your own pages from the command line | `SKILL.md`, `scripts/` |
 
 ## Running
 
@@ -107,7 +108,9 @@ question ──► model ──► writes code? ──► sandbox runs it ──
   chats or your settings, and can load only a short list of well-known libraries,
   fonts and picture sites. Every loop, and every function that calls itself, gets a
   guard, so an endless one is stopped and reported instead of freezing the browser.
-  Message boxes that come back over and over are held back as well.
+  Where the guard cannot reach, such as in an `onclick` attribute, the app notices
+  that the page has gone silent. Message boxes that come back over and over are held
+  back as well.
 * **The test** gives a page its own clock. First every button and key is used once.
   Then the page is played at random while its clock jumps from one timer to the
   next, so up to ten minutes of play fit into three seconds. That is enough to lose
@@ -127,6 +130,28 @@ question ──► model ──► writes code? ──► sandbox runs it ──
   running at all is not put in.
 * **It counts only if it helps.** The new version is tested like the first one, and
   the better of the two is kept. Hiding a dead button does not count as a repair.
+
+## As a skill for Claude
+
+This folder is also a skill: with it, [Claude](https://claude.ai) tests each page it writes
+with the page test of this app, and has sums confirmed by a second program.
+
+* **In Claude Code:** copy this folder to `~/.claude/skills/second-look`.
+* **In the Claude app:** copy this folder, name the copy `second-look`, make a ZIP file of
+  it, and upload that where you manage your skills.
+
+Claude then still answers with its own model, within the limits of your plan. The free
+models without limits are only in the app.
+
+The page test also works without Claude. It needs Chrome, Edge or Chromium, and takes the
+scripts, styles, pictures and data next to a page into account:
+
+```bash
+node scripts/check-page.mjs page.html
+```
+
+It names each problem with its file and line. It ends with 0 if nothing went wrong, with 1 if
+something did, and with 2 if the page could not be tested, or only in part.
 
 ## What was measured
 
@@ -158,7 +183,9 @@ pages, and what was changed because of them.
   checked.
 * Without a graphics card, writing a page takes minutes, and every attempt to fix
   it takes another minute or more.
-* In Safari, the first key press in a game may get lost.
+* In Safari, the first key press in a game may get lost. In Safari and Firefox, a page that
+  freezes where the guard cannot reach can freeze the app too, until you let the browser stop
+  the page or close the tab. Chrome and Edge keep them apart.
 * Inside the app, a page cannot fetch data such as the weather, or use the camera
   or other files. Save it and open it on its own for that.
 * PDF files cannot be read. Copy the text and paste it.
@@ -170,7 +197,9 @@ npm test
 ```
 
 This needs nothing but Node. With [Playwright](https://playwright.dev) installed,
-it also runs the whole app in a real browser, with a stand-in for the model.
+it also runs the whole app in a real browser, with a stand-in for the model. With Chrome,
+Edge or Chromium, it also runs the page test from the command line. What it does not find
+is skipped.
 
 ## Code and fonts by others
 

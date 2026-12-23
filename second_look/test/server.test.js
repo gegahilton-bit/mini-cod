@@ -49,6 +49,15 @@ test('serves the app with the right types', async () => {
   assert.equal(typeof computer.appleChip, 'boolean');
 });
 
+test('the list of sites for pages goes with the preview, and only with that', async () => {
+  const { headers, body } = await get('/preview.html');
+  const list = headers['connection-allowlist'];
+  assert.match(list, /^\("https:\/\/[\w.-]+\/\*"( "https:\/\/[\w.-]+\/\*")*\);redirects=allow$/, 'with a mistake in it, browsers would let nothing through');
+  const [, policy] = /content="(default-src [^"]+)"/.exec(body);
+  assert.deepEqual(new Set(list.match(/https:\/\/[^/]+/g)), new Set(policy.match(/https:\/\/[^\s;]+/g)));
+  for (const other of ['/', '/index.html', '/js/pages.js']) assert.equal((await get(other)).headers['connection-allowlist'], undefined, other);
+});
+
 test('explains a port that cannot be used', async () => {
   await Promise.all(['abc', '0', '70000', '80.5', '-1'].map(async (wanted) => {
     const run = start(wanted);

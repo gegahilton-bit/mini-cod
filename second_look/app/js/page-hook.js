@@ -3,7 +3,7 @@
 // and stands in for what a sandboxed page cannot have. It must not use anything from outside itself.
 // It returns what page-controls.js and page-tester.js build on.
 
-export function pageHook({ limit }) {
+export function pageHook({ limit, files }) {
   // The page may use these names for things of its own, such as a class called Map or Event.
   // So they are looked up here, before any of its code runs.
   const {
@@ -31,12 +31,13 @@ export function pageHook({ limit }) {
     tell(type, data);
   };
   // The page is a data: address, so its own lines can be told apart from those of a library.
+  const own = ['data:text/html', ...files.map((file) => `${file}:`)];
+  const isOwn = (place) => own.some((start) => place.includes(start));
   /** The lines that led to an error, the innermost first. */
-  const linesOf = (error) => String(error?.stack ?? '').split('\n').filter((text) => text.includes('data:text/html'))
-    .map((text) => Number(/:(\d+):\d+\)?$/.exec(text)?.[1]) || 0);
+  const linesOf = (error) => String(error?.stack ?? '').split('\n').filter(isOwn).map((text) => Number(/:(\d+):\d+\)?$/.exec(text)?.[1]) || 0);
   tools.linesOf = linesOf;
   const lineOf = (error, event) => {
-    if (event.lineno && String(event.filename).startsWith('data:text/html')) return event.lineno;
+    if (event.lineno && isOwn(`${event.filename}:`)) return event.lineno;
     return linesOf(error)[0] ?? 0;
   };
   const fail = (error, event) => {
@@ -208,12 +209,12 @@ export function pageHook({ limit }) {
   const sectionOf = (url) => new URL(url, 'http://page/').hash;
   const visits = [{ state: null, hash: location.hash }];
   let visit = 0;
-  const own = []; // Sections the page was moved to by the code below.
+  const moves = []; // Sections the page was moved to by the code below.
   const jump = (hash) => location.replace(address + (hash || '#')); // Leaves nothing in the app's history.
   const settle = () => {
     const { hash } = visits[visit];
     if (hash === location.hash) return;
-    own.push(hash);
+    moves.push(hash);
     jump(hash);
   };
   const visitOf = (state, url) => ({ state: structuredClone(state), hash: sectionOf(url ?? location.hash) });
@@ -230,15 +231,15 @@ export function pageHook({ limit }) {
     addEventListener(type, (event) => {
       if (!event.isTrusted) return;
       if (type === 'popstate') {
-        if (own.length) event.stopImmediatePropagation();
+        if (moves.length) event.stopImmediatePropagation();
         return;
       }
       const hash = sectionOf(event.newURL.slice(address.length));
-      const at = own.indexOf(hash);
+      const at = moves.indexOf(hash);
       if (at < 0) {
         visits.splice(++visit, Infinity, { state: null, hash });
       } else {
-        own.splice(0, at + 1);
+        moves.splice(0, at + 1);
         event.stopImmediatePropagation();
       }
     }, true);
